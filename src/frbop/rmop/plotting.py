@@ -2412,14 +2412,14 @@ def plot_rm_time_series(time_array: np.ndarray,
 		n_peaks = 1
 
 	fig = plt.figure(
-		figsize=pub_figsize(height_ratio=1.5),
+		figsize=pub_figsize(height_ratio=1.9),
 		constrained_layout=False,
 	)
-	gs = GridSpec(3, n_peaks, figure=fig, height_ratios=[1, 1, 0.8], hspace=0, wspace=0.3)
-	fig.subplots_adjust(left=0.18, right=0.82)
-	axes = np.empty((3, n_peaks), dtype=object)
+	gs = GridSpec(4, n_peaks, figure=fig, height_ratios=[1, 1, 1, 1], hspace=0, wspace=0.3)
+	fig.subplots_adjust(left=0.18, right=0.95, top=0.98, bottom=0.07)
+	axes = np.empty((4, n_peaks), dtype=object)
 	for col in range(n_peaks):
-		for row in range(3):
+		for row in range(4):
 			if row == 0:
 				axes[row, col] = fig.add_subplot(gs[row, col])
 			else:
@@ -2607,9 +2607,9 @@ def plot_rm_time_series(time_array: np.ndarray,
 					& (counts >= MIN_BIN_POINTS)
 				)
 				if np.any(bin_ok):
-					ax_pa.errorbar(bc[bin_ok], pa_b[bin_ok], yerr=pa_be[bin_ok], fmt='o', color='r', ecolor='gray',
+					ax_pa.errorbar(bc[bin_ok], pa_b[bin_ok], yerr=pa_be[bin_ok], fmt='o', color=IBM_PALETTE[3], ecolor='gray',
 								   markersize=3, capsize=2, label='PA', zorder=2)
-					ax_pa.errorbar(bc[bin_ok], ea_b[bin_ok], yerr=ea_be[bin_ok], fmt='o', color='b', ecolor='gray',
+					ax_pa.errorbar(bc[bin_ok], ea_b[bin_ok], yerr=ea_be[bin_ok], fmt='s', color=IBM_PALETTE[0], ecolor='gray',
 								   markersize=3, capsize=2, label='EA', zorder=1)
 
 			else:
@@ -2622,8 +2622,8 @@ def plot_rm_time_series(time_array: np.ndarray,
 						if len(seg) > 0:
 							axis.scatter(x[seg], y[seg], **kwargs)
 
-				scatter_runs(times_ms[mask_pa], pa_deg[mask_pa], ax_pa, color='r', s=8, label='PA', zorder=3)
-				scatter_runs(times_ms[mask_pa], ea_deg[mask_pa], ax_pa, color='b', s=8, label='EA', zorder=3)
+				scatter_runs(times_ms[mask_pa], pa_deg[mask_pa], ax_pa, color=IBM_PALETTE[3], s=8, label='PA', zorder=3)
+				scatter_runs(times_ms[mask_pa], ea_deg[mask_pa], ax_pa, color=IBM_PALETTE[0], s=8, marker='s', label='EA', zorder=3)
 				if np.any(mask_pa):
 					ax_pa.errorbar(times_ms[mask_pa], pa_deg[mask_pa], yerr=pa_sigma_deg[mask_pa],
 								   fmt='none', ecolor='gray', alpha=0.6, capsize=2, zorder=2)
@@ -2635,25 +2635,15 @@ def plot_rm_time_series(time_array: np.ndarray,
 			ax_pa.set_title(f'Peak {peak_idx+1}: PA & EA', fontsize=style['title'], fontweight='bold')
 		ax_pa.grid(True, alpha=0.3)
 		if show_legends:
-			ax_pa.legend(loc='best', fontsize=style['legend'], borderaxespad=0.9)
+			ax_pa.legend(loc='upper right', fontsize=style['legend'], borderaxespad=0.9)
 		ax_pa.tick_params(axis='both', labelsize=style['tick'], labelbottom=False)
 
 		# ── Row 1: Pulse Profile + RM (MIDDLE panel) ────────────────────────
-		ax_top = axes[1, peak_idx]
-		#disable global right ticks
-		ax_top_twin = ax_top.twinx()
-
-		# Prevent doubled borders from twinx()
-		ax_top.spines['right'].set_visible(False)
-
-		ax_top_twin.spines['left'].set_visible(False)
-		ax_top_twin.spines['top'].set_visible(False)
-		ax_top_twin.spines['bottom'].set_visible(False)
-
-		ax_top_twin.yaxis.set_label_position('right')
-		ax_top_twin.yaxis.tick_right()
+		ax_top_twin = axes[1, peak_idx]          # RM panel
+		ax_top = axes[2, peak_idx]               # pulse profile panel
 		ax_top_twin.set_ylabel(r'RM [rad m$^{{-2}}$]', fontsize=style['label'])
-		ax_top_twin.tick_params(axis='y', labelsize=style['tick'])
+		ax_top_twin.tick_params(axis='both', labelsize=style['tick'], labelbottom=False)
+		ax_top_twin.grid(True, alpha=0.3)
 
 		rm_peak = rm_results['rm'][peak_mask]
 		tms = time_peak * 1e3
@@ -2686,7 +2676,6 @@ def plot_rm_time_series(time_array: np.ndarray,
 		ax_top.plot(full_time[full_mask] * 1e3, I_full[full_mask], 'k-', linewidth=style['line']*.8, label='I')
 		ax_top.set_ylabel(r'S [arb.]', fontsize=style['label'])
 		ax_top.tick_params(axis='y', labelsize=style['tick'], labelleft=False)
-		ax_top.tick_params(right=False, labelright=False)
 		ax_top.plot(full_time[full_mask] * 1e3, L_full[full_mask], 'r-', linewidth=style['line']*.5, label='L', alpha=0.8)
 		ax_top.plot(full_time[full_mask] * 1e3, V_full[full_mask], 'b-', linewidth=style['line']*.5, label='V', alpha=0.8)
 
@@ -2799,13 +2788,14 @@ def plot_rm_time_series(time_array: np.ndarray,
 				final_handles.append(h)
 				final_labels.append(lab)
 				seen.add(lab)
-			if final_handles:
-				if show_legends:
-					ax_top.legend(final_handles, final_labels, fontsize=style['legend'], loc='best', borderaxespad=0.9)
+			prof = [(h, l) for h, l in zip(final_handles, final_labels) if l in ('I', 'L', 'V')]
+			if prof and show_legends:
+				ax_top.legend([h for h, _ in prof], [l for _, l in prof], fontsize=style['legend'],
+							  loc='upper right', borderaxespad=0.9)
 		ax_top.tick_params(axis='x', labelbottom=False)
 
 		# ── Row 2: Polarisation fractions ────────────────────────────────────
-		ax3 = axes[2, peak_idx]
+		ax3 = axes[3, peak_idx]
 
 		if time_series_data is not None and full_time is not None:
 			err_frac = noise_est / (I_full + 1e-10)
@@ -2872,12 +2862,7 @@ def plot_rm_time_series(time_array: np.ndarray,
 				if combined_idx.size > 0:
 					seg_splits = np.where(np.diff(combined_idx) != 1)[0] + 1
 					segs = np.split(combined_idx, seg_splits) if len(seg_splits) > 0 else [combined_idx]
-					for seg in segs:
-						if seg.size == 0:
-							continue
-						ax3.plot(full_time[seg] * 1e3, L_frac_full[seg], color='salmon', linewidth=style['line'], alpha=0.5)
-						if 'V' in time_series_data:
-							ax3.plot(full_time[seg] * 1e3, V_frac_full[seg], color='lightblue', linewidth=style['line'], alpha=0.5)
+					pass  # full-resolution fraction traces omitted (noise-dominated); binned values below
 
 				if full_time is not None:
 					idx = np.argmin(np.abs(full_time[:, None] - (bt / 1e3)[None, :]), axis=0)
@@ -2926,7 +2911,7 @@ def plot_rm_time_series(time_array: np.ndarray,
 			minmax = _finite_minmax(use_arrays)
 			if minmax is not None:
 				min_frac, max_frac = minmax
-				ax3.set_ylim(min_frac - 0.1, max_frac + 0.1)
+				ax3.set_ylim(min_frac - 0.1, max_frac + 0.3)   # headroom for the upper-right legend
 
 		ax3.set_ylabel('Pol. Frac.', fontsize=style['label'])
 		ax3.set_xlabel('Time [ms]', fontsize=style['label'])
@@ -2934,7 +2919,7 @@ def plot_rm_time_series(time_array: np.ndarray,
 			ax3.set_title(f'Peak {peak_idx+1}: Polarisation Fractions', fontsize=style['title'], fontweight='bold')
 		ax3.grid(True, alpha=0.3)
 		if show_legends:
-			ax3.legend(loc='best', fontsize=style['legend'], borderaxespad=0.9)
+			ax3.legend(loc='upper right', fontsize=style['legend'], borderaxespad=0.5, ncol=2)
 		ax3.tick_params(axis='both', labelsize=style['tick'])
 
 		# ── Row 3: disabled ──────────────────────────────────────────────
@@ -2946,8 +2931,8 @@ def plot_rm_time_series(time_array: np.ndarray,
 	elif not show_full_time and _peak_bounds is not None and _xlim_full_time is not None:
 		si = max(0, _peak_bounds[0][0])
 		ei = min(_peak_bounds[0][1], len(_xlim_full_time) - 1)
-		tlo = _xlim_full_time[si] * 1e3
-		thi = _xlim_full_time[ei] * 1e3
+		tlo = _xlim_full_time[si] * 1e3 - 1.0
+		thi = _xlim_full_time[ei] * 1e3 + 1.0
 		for col in range(n_peaks):
 			axes[0, col].set_xlim(tlo, thi)
 

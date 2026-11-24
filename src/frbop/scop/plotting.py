@@ -405,7 +405,7 @@ def plot_subband_diagnostic(
     """Two-column subband diagnostic: per-band profiles (left) and τ vs frequency (right)."""
     n_bands = len(fit_details["freq"])
     fig = plt.figure(figsize=(pub_width(ncol=1), max(4, n_bands * 1.5)))
-    gs = plt.GridSpec(n_bands, 2, width_ratios=[1, 1], hspace=0.3, wspace=0.35)
+    gs = plt.GridSpec(n_bands, 2, width_ratios=[1, 1], hspace=0.3, wspace=0.2)
 
     colours = _band_colours(n_bands)
 
@@ -1236,7 +1236,7 @@ def plot_modulation_index(t_mod, t_profile, mod_index, mod_err, i_profile,
 
 
 def subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst, freq_mhz,
-                         ds_q_full, ds_u_full, ntime, decimate=4, snr_min=8.0):
+                         ds_q_full, ds_u_full, ntime, decimate=4, snr_min=8.0, tail_window=None):
     """
     Fit PA_k(t) = psi0(t) + RM(t) lambda_k^2 across frequency subbands.
 
@@ -1244,7 +1244,7 @@ def subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst, freq_mhz
     the off-pulse scatter of the band-averaged Q/U (first ntime//10 samples), as in
     plot_subband_pa. Samples are kept only where L S/N >= snr_min in every subband.
 
-    Over the tail (PA maximum onwards) each subband PA is fitted with a straight line;
+    Over the tail (PA maximum onwards, or ``tail_window`` = (t0, t1) in ms if given) each subband PA is fitted with a straight line;
     the slopes are tested for equality and fitted as dPA_k/dt = dpsi0/dt + (dRM/dt) lambda_k^2.
     Slope errors are inflated by sqrt(reduced chi^2) when it exceeds 1.
 
@@ -1285,7 +1285,13 @@ def subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst, freq_mhz
         W = np.diag(1 / spsi[i] ** 2); cov = np.linalg.inv(X.T @ W @ X); beta = cov @ X.T @ W @ psi[i]
         p0[i], rm[i] = beta; sp0[i], srm[i] = np.sqrt(np.diag(cov))
 
-    ipk = int(np.argmax(np.mean(psi, 1))); m = tc >= tc[ipk]
+    if tail_window is not None:
+        m = (tc >= float(tail_window[0])) & (tc <= float(tail_window[1]))
+    else:
+        ipk = int(np.argmax(np.mean(psi, 1))); m = tc >= tc[ipk]
+    if m.sum() < 3:
+        print("subband_pa_joint_fit: fewer than 3 samples in the tail window; skipping slope fits")
+        return None
     b = np.zeros(nb); sb = np.zeros(nb)
     for j in range(nb):
         A = np.vstack([np.ones(m.sum()), tc[m]]).T; W = np.diag(1 / spsi[m, j] ** 2)
@@ -1311,7 +1317,7 @@ def subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst, freq_mhz
         t=tc, freq=np.array([bb[0] for bb in bands]), lambda_sq=l2k,
         pa_deg=np.degrees(psi), pa_err_deg=np.degrees(spsi),
         psi0_deg=np.degrees(p0), psi0_err_deg=np.degrees(sp0), rm=rm, rm_err=srm,
-        tail_start=float(tc[ipk]), tail_end=float(tc[m].max()),
+        tail_start=float(tc[m].min()), tail_end=float(tc[m].max()),
         slopes_deg_per_ms=np.degrees(b), slopes_err_deg_per_ms=np.degrees(sb),
         equal_slope_chi2=chi_eq, equal_slope_dof=nb - 1, equal_slope_p=p_eq,
         dpsi0_dt_deg_per_ms=float(np.degrees(beta[0])), dpsi0_dt_err=float(np.degrees(np.sqrt(cov[0, 0]))),
@@ -1328,29 +1334,77 @@ def subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst, freq_mhz
     )
 
 
-def plot_pa_joint_fit(res, fig_width, output):
-    """Subband PA (unsmoothed, decimated) with the per-sample psi0(t) and RM(t) joint fit."""
+def plot_pa_joint_fit(res, fig_width, output, n_example=4):
+    """Subband PA joint fit psi_k(t) = psi0(t) + RM(t) lambda_k^2.
+
+    (a) per-sample fits of the subband PAs against lambda^2 at ``n_example`` times in the window;
+    (b) per-subband straight-line PA slopes over the window against lambda^2;
+    (c) subband PAs (unsmoothed, decimated) with straight-line fits over the window;
+    (d), (e) psi0(t) and RM(t) with straight-line fits over the window.
+    """
     if not res:
         print("PA joint fit: too few samples above the L S/N threshold")
         return
-    fig = plt.figure(figsize=(fig_width, fig_width * 1.35))
-    gs = plt.GridSpec(3, 1, height_ratios=[1.3, 1, 1], hspace=0)
-    ax0 = fig.add_subplot(gs[0]); ax1 = fig.add_subplot(gs[1], sharex=ax0); ax2 = fig.add_subplot(gs[2], sharex=ax0)
+    t, l2 = res["t"], np.asarray(res["lambda_sq"])
+    pa, epa = res["pa_deg"], res["pa_err_deg"]
+    w = (t >= res["tail_start"] - 1e-9) & (t <= res["tail_end"] + 1e-9)
     cols = _band_colours(len(res["freq"]))
-    t = res["t"]
+
+    def _wline(x, y, e):
+        W = 1.0 / e ** 2
+        A = np.vstack([np.ones_like(x), x]).T
+        return np.linalg.solve(A.T @ (A * W[:, None]), A.T @ (W * y))
+
+    fig = plt.figure(figsize=(fig_width, fig_width * 2.0))
+    fig.set_layout_engine("none")              # explicit spacing so (c)-(e) touch; bbox_inches="tight" trims margins
+    outer = fig.add_gridspec(2, 1, height_ratios=[1.25, 3.2], hspace=0.16)
+    top = outer[0].subgridspec(1, 2, wspace=0.45)
+    bot = outer[1].subgridspec(3, 1, height_ratios=[1.3, 1, 1], hspace=0)
+    axa, axb = fig.add_subplot(top[0]), fig.add_subplot(top[1])
+    ax0 = fig.add_subplot(bot[0]); ax1 = fig.add_subplot(bot[1], sharex=ax0); ax2 = fig.add_subplot(bot[2], sharex=ax0)
+
+    # (a) per-sample fits across frequency
+    idx = np.where(w)[0]
+    pick = idx[np.linspace(0, len(idx) - 1, min(n_example, len(idx))).astype(int)]
+    xx = np.linspace(0.0, l2.max() * 1.05, 50)
+    shades = plt.cm.Greys(np.linspace(0.4, 1.0, len(pick)))
+    for g, i in zip(shades, pick):
+        axa.errorbar(l2, pa[i], epa[i], fmt="o", ms=2.5, color=g, capsize=0, linewidth=0.8)
+        axa.plot(xx, res["psi0_deg"][i] + np.degrees(res["rm"][i] * xx), color=g, linewidth=0.8,
+                 label=f"{t[i]:+.1f} ms")
+    axa.set_xlabel(r"$\lambda^2$ [m$^2$]"); axa.set_ylabel("PA [deg.]")
+    axa.legend(loc="upper left", bbox_to_anchor=(0.0, 0.88), fontsize=8)
+
+    # (b) subband slopes against lambda^2
+    sl, esl = np.asarray(res["slopes_deg_per_ms"]), np.asarray(res["slopes_err_deg_per_ms"])
+    for j in range(len(sl)):
+        axb.errorbar(l2[j], sl[j], esl[j], fmt="o", ms=3, color=cols[j], capsize=0)
+    bb = _wline(l2, sl, esl)
+    axb.plot(xx, bb[0] + bb[1] * xx, color="k", linewidth=0.8)
+    axb.set_xlabel(r"$\lambda^2$ [m$^2$]"); axb.set_ylabel(r"$d$PA$_k/dt$ [deg. ms$^{-1}$]")
+
+    # (c) subband PAs with straight-line fits over the window
     for j, fv in enumerate(res["freq"]):
-        y, e = res["pa_deg"][:, j], res["pa_err_deg"][:, j]
-        ax0.plot(t, y, color=cols[j], linewidth=1.0, label=f"{fv:.1f} MHz")
-        ax0.fill_between(t, y - e, y + e, color=cols[j], alpha=0.25, linewidth=0)
+        y, e = pa[:, j], epa[:, j]
+        ax0.errorbar(t, y, e, fmt="o", ms=2.5, color=cols[j], capsize=0, linewidth=0.7, alpha=0.85,
+                     label=f"{fv:.1f} MHz")
+        bj = _wline(t[w], y[w], e[w])
+        ax0.plot(t[w], bj[0] + bj[1] * t[w], color=cols[j], linewidth=1.2)
+    # (d), (e) psi0(t) and RM(t) with straight-line fits over the window
     for ax, y, e in ((ax1, res["psi0_deg"], res["psi0_err_deg"]), (ax2, res["rm"], res["rm_err"])):
-        ax.plot(t, y, color="k", linewidth=1.0)
-        ax.fill_between(t, y - e, y + e, color="k", alpha=0.2, linewidth=0)
+        ax.errorbar(t, y, e, fmt="o", ms=2.5, color="k", capsize=0, linewidth=0.7)
+        bk = _wline(t[w], y[w], e[w])
+        ax.plot(t[w], bk[0] + bk[1] * t[w], color="0.45", linewidth=1.4, zorder=0)
     for ax in (ax0, ax1, ax2):
         ax.axvspan(res["tail_start"], res["tail_end"], color="0.5", alpha=0.08, lw=0)
+    for ax in (axa, axb, ax0, ax1, ax2):
         ax.grid(True, alpha=0.3)
+    for ax, lab in zip((axa, axb, ax0, ax1, ax2), "abcde"):
+        y0, va = (0.05, "bottom") if lab == "b" else (0.95, "top")
+        ax.text(0.03, y0, f"({lab})", transform=ax.transAxes, ha="left", va=va, fontsize=10, weight="bold")
     ax0.set_ylabel("PA [deg.]"); ax1.set_ylabel(r"$\psi_0$ [deg.]")
     ax2.set_ylabel(r"RM [rad m$^{-2}$]"); ax2.set_xlabel("Time [ms]")
-    ax0.legend(loc="best", ncol=2, fontsize=7)
+    ax0.legend(loc="lower left", ncol=2, fontsize=8)
     for ax in (ax0, ax1):
         ax.tick_params(labelbottom=False)
     if output:

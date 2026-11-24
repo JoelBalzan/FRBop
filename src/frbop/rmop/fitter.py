@@ -419,6 +419,19 @@ class RMFitter:
         }
 
 
+def _rm_err_from(result: Dict, rm_err_type: str = 'theoretical') -> float:
+    """Per-bin RM uncertainty from an RM-Tools result dict (see fit_rm_time_series)."""
+    th = result.get('dphi_peak_pi_fit')
+    obs = result.get('rm_clean_err')
+    if rm_err_type == 'observed' and obs is not None:
+        return float(obs)
+    if th is not None:
+        return float(th)
+    if obs is not None:
+        return float(obs)
+    return float(result.get('noise_estimate', 0) * 2)
+
+
 def fit_rm_time_series(freq_hz: np.ndarray, time_series_data: Dict,
                        method: str = 'rm_synthesis', rm_range: Tuple[float, float] = (-1000, 1000),
                        n_rm: int = 2000, rmnest_gfr: bool = False,
@@ -428,7 +441,8 @@ def fit_rm_time_series(freq_hz: np.ndarray, time_series_data: Dict,
                        noise_fraction: float = 0.1,
                        offpulse_std: Optional[np.ndarray] = None,
                        exclude_edge_bins: int = 0,
-                       jackknife_k: int = 0) -> Dict:
+                       jackknife_k: int = 0,
+                       rm_err_type: str = 'theoretical') -> Dict:
     """
     Fit RM for time-series data (multiple time samples).
 
@@ -463,6 +477,11 @@ def fit_rm_time_series(freq_hz: np.ndarray, time_series_data: Dict,
         holds samples g, g+k, g+2k, ...). For each subset the RM is refitted
         and the data derotated by that subset's RM, so the RM--PA covariance
         is included. sigma^2 = (k-1)/k * sum_g (theta_g - mean)^2.
+    rm_err_type : str
+        Per-bin RM uncertainty from RM-Tools: 'theoretical' (default; FWHM/(2 S/N)
+        with the noise propagated from the supplied off-pulse Q/U noise) or
+        'observed' (RM-Tools' RM-CLEAN estimate, which takes the noise from the
+        cleaned FDF and so also absorbs any off-peak polarised structure).
 
     Returns:
     --------
@@ -509,9 +528,10 @@ def fit_rm_time_series(freq_hz: np.ndarray, time_series_data: Dict,
 
         n_chan = len(sigma_i_chan)
         noise_i = noise_i_perchan / np.sqrt(n_chan)
-        noise_q = noise_q_perchan / np.sqrt(n_chan)
-        noise_u = noise_u_perchan / np.sqrt(n_chan)
-        noise_v = noise_v_perchan / np.sqrt(n_chan) if noise_v_perchan > 0 else 0.0
+        # Q/U/V stay per-channel: the per-bin noise_scale divides by sqrt(n_freq * n_time)
+        noise_q = noise_q_perchan
+        noise_u = noise_u_perchan
+        noise_v = noise_v_perchan if noise_v_perchan > 0 else 0.0
     else:
         # Estimate noise from the first noise_fraction of time bins
         if time_axis == 0:
@@ -730,7 +750,7 @@ def fit_rm_time_series(freq_hz: np.ndarray, time_series_data: Dict,
                 noise_u=noise_u_perchan / np.sqrt(n_time_in_bin),
             )
             rm_array[i] = result.get('rm_clean_peak', result.get('rm_peak', np.nan))
-            rm_err_array[i] = result.get('rm_clean_err', result.get('dphi_peak_pi_fit', result.get('noise_estimate', 0) * 2))
+            rm_err_array[i] = _rm_err_from(result, rm_err_type)
             snr_array[i] = result.get('rm_peak_snr', np.nan)
 
         elif method == 'qu_fitting':
@@ -848,9 +868,7 @@ def fit_rm_time_series(freq_hz: np.ndarray, time_series_data: Dict,
                     noise_u=noise_u_perchan / np.sqrt(n_time_in_bin),
                 )
                 rm_corr[i] = result_corr.get('rm_clean_peak', result_corr.get('rm_peak', np.nan))
-                rm_corr_err[i] = result_corr.get('rm_clean_err',
-                                                  result_corr.get('dphi_peak_pi_fit',
-                                                                  result_corr.get('noise_estimate', 0) * 2))
+                rm_corr_err[i] = _rm_err_from(result_corr, rm_err_type)
             except Exception:
                 rm_corr[i] = np.nan
                 rm_corr_err[i] = np.nan

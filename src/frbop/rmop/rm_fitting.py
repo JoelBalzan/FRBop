@@ -378,6 +378,11 @@ def main() -> None:
              "over K interleaved subsets of each time bin (default: 0 = off)",
     )
     parser.add_argument(
+        "--rm-err-type", dest="rm_err_type", choices=("theoretical", "observed"), default="theoretical",
+        help="Time-series mode: per-bin RM uncertainty from RM-Tools, 'theoretical' "
+             "(FWHM/(2 S/N) from the off-pulse noise; default) or 'observed' "
+             "(RM-CLEAN estimate from the cleaned FDF)")
+    parser.add_argument(
         "--time-bins",
         type=int,
         default=None,
@@ -1641,6 +1646,7 @@ def main() -> None:
                 noise_fraction=args.offpulse,
                 offpulse_std=off_std,
                 jackknife_k=args.jackknife,
+                rm_err_type=args.rm_err_type,
             )
 
             l_weights_region = None

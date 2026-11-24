@@ -70,6 +70,8 @@ def main():
     parser.add_argument("--pa-joint-fit", action="store_true", help="Also fit PA_k(t) = psi0(t) + RM(t) lambda_k^2 across subbands (unsmoothed) and plot psi0(t), RM(t)")
     parser.add_argument("--pa-decimate", type=int, default=4, help="Time decimation for --pa-joint-fit (default: 4)")
     parser.add_argument("--pa-snr-min", type=float, default=8.0, help="Minimum per-subband L S/N for --pa-joint-fit samples (default: 8)")
+    parser.add_argument("--pa-tail-window", type=float, nargs=2, default=None, metavar=("T0", "T1"),
+                        help="Fixed tail window (ms) for the --pa-joint-fit slope fits (default: from the PA maximum onwards)")
 
     args = parser.parse_args()
 
@@ -296,7 +298,8 @@ def main():
                 plot_pa_joint_fit(
                     subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst_plot, freq,
                                          ds_q_full, ds_u_full, ntime,
-                                         decimate=args.pa_decimate, snr_min=args.pa_snr_min),
+                                         decimate=args.pa_decimate, snr_min=args.pa_snr_min,
+                                         tail_window=args.pa_tail_window),
                     fig_width, args.output)
         elif band_regions is not None and fit_details is not None and len(fit_details['freq']) > 0:
             plot_subband_diagnostic(
@@ -319,7 +322,8 @@ def main():
                 plot_pa_joint_fit(
                     subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst_plot, freq,
                                          ds_q_full, ds_u_full, ntime,
-                                         decimate=args.pa_decimate, snr_min=args.pa_snr_min),
+                                         decimate=args.pa_decimate, snr_min=args.pa_snr_min,
+                                         tail_window=args.pa_tail_window),
                     fig_width, args.output)
 
     # Frequency-integrated pulse profile and scattered-Gaussian fit for t_scatt
