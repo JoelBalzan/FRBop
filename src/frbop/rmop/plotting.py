@@ -2412,7 +2412,7 @@ def plot_rm_time_series(time_array: np.ndarray,
 		n_peaks = 1
 
 	fig = plt.figure(
-		figsize=pub_figsize(height_ratio=1.9),
+		figsize=pub_figsize(height_ratio=1.45),
 		constrained_layout=False,
 	)
 	gs = GridSpec(4, n_peaks, figure=fig, height_ratios=[1, 1, 1, 1], hspace=0, wspace=0.3)
@@ -3867,75 +3867,81 @@ def plot_burns_law_fits(fitter: RMFitter,
 	freq_model_hz = freq_model_mhz * 1e6
 	x_model = (_c / freq_model_hz) ** 2
 
-	fig, ax = plt.subplots(
-		1,
-		1,
-		figsize=pub_figsize(
-			height_ratio=0.75,
-		),
-	)
+	# Main panel: Pi_L and Pi_V against frequency with the preferred model; lower panel:
+	# Pi_L residuals from that model. Top axis gives lambda^2 (Burn's law is a function of lambda^4).
+	col_l, col_v = IBM_PALETTE[2], IBM_PALETTE[0]
+	fig = plt.figure(figsize=pub_figsize(height_ratio=0.9))
+	gs = GridSpec(2, 1, figure=fig, height_ratios=[3, 1], hspace=0)
+	ax = fig.add_subplot(gs[0])
+	ax_res = fig.add_subplot(gs[1], sharex=ax)
+	ebkw = dict(fmt='o', markersize=2.5, elinewidth=0.6, capsize=0, alpha=0.9, zorder=5)
 
-	if yerr is not None:
-		ax.errorbar(
-			freq_mhz, y, yerr=yerr,
-			fmt='o', markersize=4,
-			color='r', marker='s',
-			ecolor='gray', elinewidth=1, capsize=2,
-			alpha=1, label=r'$\Pi_L$'
-		)
-	else:
-		ax.scatter(
-			freq_mhz, y,
-			s=28, c='r',
-			marker='s', alpha=1,
-			label=r'$\Pi_L$'
-		)
-
+	y_best = None
 	if burn_popt is not None and best_linear_model == 'P_Burn':
 		y_burn = burn_model(x_model, *burn_popt)
-		#burn_label = r"$P_{\mathrm{Burn}}(\lambda)=\exp\left(-2\sigma_{\mathrm{RM}}^2\lambda^4\right)$"
-		burn_label = r"$P_{\mathrm{Burn}}(\lambda)$"
-		ax.plot(freq_model_mhz, y_burn, color='k', linewidth=style['line'], linestyle='--', label=burn_label, zorder=20)
+		y_best = burn_model(x, *burn_popt)
+		burn_label = r"Burn's law"
+		ax.plot(freq_model_mhz, y_burn, color='k', linewidth=1.0, linestyle='-', label=burn_label, zorder=20)
+		if burn_perr is not None and np.all(np.isfinite(burn_perr)):
+			lo = burn_model(x_model, burn_popt[0] + burn_perr[0])
+			hi = burn_model(x_model, max(burn_popt[0] - burn_perr[0], 0.0))
+			ax.fill_between(freq_model_mhz, lo, hi, color='k', alpha=0.15, linewidth=0, zorder=19)
 
 	if mod_popt is not None and best_linear_model == 'P_mod-Burn':
 		y_mod = modified_burn_model(x_model, *mod_popt)
-		mod_label = r"$P_{\mathrm{mod-Burn}}(\lambda)=P_i\exp\left(-2\sigma_{\mathrm{RM}}^{\prime\,2}\lambda^4\right)$"
-		ax.plot(freq_model_mhz, y_mod, color='k', linewidth=style['line'], linestyle='--', label=mod_label, zorder=20)
+		y_best = modified_burn_model(x, *mod_popt)
+		mod_label = r"$P_i\exp(-2\sigma_{\mathrm{RM}}^{\prime\,2}\lambda^4)$"
+		ax.plot(freq_model_mhz, y_mod, color='k', linewidth=1.0, linestyle='-', label=mod_label, zorder=20)
 
 	if const_popt is not None and best_linear_model == 'P_const':
 		y_const = constant_model(x_model, *const_popt)
-		ax.plot(
-			freq_model_mhz, y_const,
-			color='0.25', linewidth=2,
-			linestyle='--',
-			label=r"$P_{\mathrm{const}}(\lambda)=P_i$",
-			zorder=20
-		)
+		y_best = constant_model(x, *const_popt)
+		ax.plot(freq_model_mhz, y_const, color='k', linewidth=1.0, linestyle='-',
+				label=r"$P_{\mathrm{const}}$", zorder=20)
+
+	if yerr is not None:
+		ax.errorbar(freq_mhz, y, yerr=yerr, color=col_l, ecolor=col_l, label=r'$\Pi_L$', **ebkw)
+	else:
+		ax.plot(freq_mhz, y, 'o', ms=2.5, color=col_l, label=r'$\Pi_L$', zorder=5)
 
 	if y_c is not None and freq_c is not None:
 		if yerr_c is not None:
-			ax.errorbar(
-				freq_c, y_c, yerr=yerr_c,
-				fmt='s', markersize=4,
-				color='b', ecolor='gray',
-				elinewidth=0.8, capsize=2,
-				alpha=1, label=r'$\Pi_V$'
-			)
+			ax.errorbar(freq_c, y_c, yerr=yerr_c, color=col_v, ecolor=col_v, label=r'$\Pi_V$', **ebkw)
 		else:
-			ax.scatter(
-				freq_c, y_c,
-				s=28, c='b',
-				marker='s', alpha=1,
-				label=r'$\Pi_V$'
-			)
+			ax.plot(freq_c, y_c, 'o', ms=2.5, color=col_v, label=r'$\Pi_V$', zorder=5)
 
-	ax.set_xlabel('Frequency [MHz]', fontsize=style['label'])
-	ax.set_ylabel('Polarisation Fraction', fontsize=style['label'])
-	ax.grid(True, alpha=0.3)
-	ax.legend(fontsize=style['legend'], loc='best')
-	ax.tick_params(axis='both', labelsize=style['tick'])
+	ax.set_ylabel('Polarisation fraction', fontsize=style['label'])
+	ymax = np.nanmax(np.concatenate([y + (yerr if yerr is not None else 0), [1.0]]))
+	ax.set_ylim(min(0.0, np.nanmin(y_c) - 0.05) if y_c is not None else 0.0, min(ymax + 0.05, 1.1))
+	ax.legend(fontsize=style['legend'], loc='center right', frameon=False, handletextpad=0.3)
+	ax.tick_params(axis='both', labelsize=style['tick'], labelbottom=False)
 
-	plt.tight_layout()
+	# Top axis: lambda^2 in m^2
+	_l2_ticks = np.array([0.08, 0.10, 0.12, 0.14, 0.16])
+	_f_ticks = _c / np.sqrt(_l2_ticks) / 1e6
+	ax_top = ax.twiny()
+	ax_top.set_xlim(ax.get_xlim())
+	_ok = (_f_ticks >= ax.get_xlim()[0]) & (_f_ticks <= ax.get_xlim()[1])
+	ax_top.set_xticks(_f_ticks[_ok])
+	ax_top.set_xticklabels([f"{v:.2f}" for v in _l2_ticks[_ok]])
+	ax_top.set_xlabel(r'$\lambda^2$ [m$^2$]', fontsize=style['label'])
+	ax_top.tick_params(axis='x', labelsize=style['tick'])
+	ax_top.minorticks_off()
+
+	if y_best is not None:
+		res = y - y_best
+		if yerr is not None:
+			ax_res.errorbar(freq_mhz, res, yerr=yerr, color=col_l, ecolor=col_l, **ebkw)
+		else:
+			ax_res.plot(freq_mhz, res, 'o', ms=2.5, color=col_l)
+		ax_res.axhline(0.0, color='k', linewidth=1.0)
+		lim = np.nanmax(np.abs(res) + (yerr if yerr is not None else 0))
+		ax_res.set_ylim(-1.1 * lim, 1.1 * lim)
+	ax_res.set_ylabel('Resid.', fontsize=style['label'])
+	ax_res.set_xlabel('Frequency [MHz]', fontsize=style['label'])
+	ax_res.tick_params(axis='both', labelsize=style['tick'])
+	fig.align_ylabels([ax, ax_res])
+
 	_savefig(output_file, dpi=600, bbox_inches='tight')
 	print(f"Burn-law fit plot saved to {output_file}")
 	plt.close()
