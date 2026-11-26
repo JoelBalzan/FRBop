@@ -977,7 +977,8 @@ def _weighted_linear_fit(x, y, yerr):
 
 
 def compute_modulation_index(ds_onpulse, off_pulse, freq, i_sigma=3.0, nbins=None,
-                             min_snr=1.0, raw_acf=False, freq_mask=None):
+                             min_snr=1.0, raw_acf=False, freq_mask=None,
+                             max_lag_mhz=None, max_err=None):
     """Compute time-resolved modulation index from ACF Lorentzian fits per time bin.
 
     Each time bin applies the same processing as the full-band measurement: the mean
@@ -1005,6 +1006,12 @@ def compute_modulation_index(ds_onpulse, off_pulse, freq, i_sigma=3.0, nbins=Non
         Skip the power-law residual correction and use the raw spectrum (matches --raw-acf).
     freq_mask : ndarray of bool or None
         Channel mask applied to the ACF fit, matching --fmin/--fmax (default: all channels).
+    max_lag_mhz : float or None
+        Maximum ACF lag of the per-bin Lorentzian fit (matches --fit-max-lag). Default:
+        min(20 MHz, 15% of the fitted bandwidth).
+    max_err : float or None
+        Discard bins whose modulation-index error is >= max_err or whose m >= 1 (failed
+        fits in low-S/N bins). They are set to NaN and excluded from the mean and slope.
 
     Returns
     -------
@@ -1017,7 +1024,8 @@ def compute_modulation_index(ds_onpulse, off_pulse, freq, i_sigma=3.0, nbins=Non
     freq_fit = np.asarray(freq, dtype=float)[freq_mask]
     df = float(np.abs(freq_fit[1] - freq_fit[0])) if freq_fit.size > 1 else 1.0
     total_bw = float(np.abs(freq_fit[-1] - freq_fit[0]))
-    max_lag_mhz = min(20.0, 0.15 * total_bw)
+    if max_lag_mhz is None:
+        max_lag_mhz = min(20.0, 0.15 * total_bw)
 
     # I threshold from off-pulse noise
     i_off_std = np.nanstd(off_pulse) if off_pulse is not None and off_pulse.size > 0 else 1.0
@@ -1094,6 +1102,13 @@ def compute_modulation_index(ds_onpulse, off_pulse, freq, i_sigma=3.0, nbins=Non
         except Exception:
             continue
 
+    if max_err is not None:
+        bad = ~(np.isfinite(mod_err) & (mod_err < max_err) & (mod_idx < 1.0))
+        mod_idx[bad] = np.nan
+        mod_err[bad] = np.nan
+        dnu_d[bad] = np.nan
+        dnu_d_err[bad] = np.nan
+
     mask = i_prof >= i_cut
 
     # Weighted mean over masked bins
@@ -1163,6 +1178,13 @@ def plot_modulation_index(t_mod, t_profile, mod_index, mod_err, i_profile,
         peak_idx = np.argmax(mod_index[good])
         m_peak = mod_index[good][peak_idx]
         m_peak_err = mod_err[good][peak_idx]
+        # mean over the plotted points, so that the mean and the slope use the same bins
+        _w = 1.0 / mod_err[good] ** 2
+        weighted_mean = float(np.sum(_w * mod_index[good]) / np.sum(_w))
+        weighted_mean_err = float(1.0 / np.sqrt(np.sum(_w)))
+        print(f"  m_g(t) over {int(np.count_nonzero(good))} plotted bins: weighted mean = "
+              f"{weighted_mean:.4f} ± {weighted_mean_err:.4f}, peak = {m_peak:.4f} ± {m_peak_err:.4f} "
+              f"at t = {float(t_mod[good][peak_idx]):+.3f} ms")
 
     ax_m.axhline(weighted_mean, color=IBM_PALETTE[2], alpha=0.7, linewidth=1.5, linestyle='--',
                  label=rf'$\langle m_g \rangle = {weighted_mean:.4f} \pm {weighted_mean_err:.4f}$')
@@ -1181,9 +1203,15 @@ def plot_modulation_index(t_mod, t_profile, mod_index, mod_err, i_profile,
                               linewidth=1.5, linestyle=':',
                               #label=rf'$m_g(t) = {a:.3f} + ({b:.3f}\pm{b_err:.3f})\,t$'
                               )
+        from scipy import stats as _st
+        _n = int(np.count_nonzero(np.isfinite(t_mod[good]) & np.isfinite(mod_index[good])
+                                  & np.isfinite(mod_err[good]) & (mod_err[good] > 0)))
+        _dof = max(_n - 2, 1)
+        _chi2 = chi2_red * _dof
         print(f"  m_g(t) weighted linear fit: intercept = {a:.4f} ± {a_err:.4f}, "
               f"slope = {b:.4f} ± {b_err:.4f} per ms, "
-              f"chi2_red = {chi2_red:.3f}, r = {r:.4f}")
+              f"chi2 = {_chi2:.1f} for {_dof} dof (chi2_red = {chi2_red:.3f}, p = {_st.chi2.sf(_chi2, _dof):.2g}), "
+              f"r = {r:.4f}")
     if np.any(good):
         ax_m.plot([], [], ' ', label=rf'$m_g^{{\rm peak}} = {m_peak:.4f} \pm {m_peak_err:.4f}$')
     ax_m.set_ylabel(r'$m_g$')
@@ -1423,4 +1451,59 @@ def plot_pa_joint_fit(res, fig_width, output, n_example=4):
                 fh.write(f"{k} = {res[k]}\n")
             for fv, s, e in zip(res["freq"], res["slopes_deg_per_ms"], res["slopes_err_deg_per_ms"]):
                 fh.write(f"slope {fv:.1f} MHz = {s:.3f} +/- {e:.3f} deg/ms\n")
+    plt.close(fig)
+
+
+def plot_joint_scattering(fit, t, prof, tau_sub, tau_sub_err, output, pub_col=1,
+                          show_window=(-1.6, 8.0), show_comps=None):
+    """Joint multi-component scattering fit (see ``frbop.scop.joint_scattering``).
+
+    Left: subband profiles (highest frequency on top) with the joint model and the
+    scattered components ``show_comps`` (default: all but the first) dashed.
+    Right: tau per subband with the shape fixed, and the joint power law.
+    """
+    from frbop.scop.joint_scattering import joint_model
+
+    n_sub = len(fit.nu_c)
+    model, parts = joint_model(fit.x, t, fit.nu_c, fit.nu_ref, fit.n_comp, components=True,
+                               screen=getattr(fit, "screen", "thin"))
+    if show_comps is None:
+        show_comps = list(range(1, fit.n_comp))
+    set_pub_col(pub_col)
+    set_pub_style()
+    w = pub_width()
+    fig = plt.figure(figsize=(w, w * 0.62))
+    gs = fig.add_gridspec(n_sub, 2, width_ratios=[1, 1.15], wspace=0.14, hspace=0.0)
+    show = (t > show_window[0]) & (t < show_window[1])
+    order = list(np.argsort(fit.nu_c)[::-1])
+    for row, k in enumerate(order):
+        ax = fig.add_subplot(gs[row, 0])
+        col = IBM_PALETTE[row % len(IBM_PALETTE)]
+        sc = prof[k].max()
+        ax.plot(t[show], prof[k][show] / sc, color="k", lw=0.6)
+        ax.plot(t[show], model[k][show] / sc, color=col, lw=1.2,
+                label=r"%.1f MHz, $\tau=%.2f$ ms" % (fit.nu_c[k], fit.tau(fit.nu_c[k])))
+        for c in show_comps:
+            ax.plot(t[show], parts[k, c][show] / sc, color=col, lw=0.7, ls="--")
+        ax.legend(loc="upper right", fontsize=6.5, handlelength=1.2)
+        ax.set_yticklabels([])
+        ax.set_ylabel(r"$S$ [arb.]")
+        ax.grid(True, alpha=0.3)
+        if row < n_sub - 1:
+            ax.tick_params(labelbottom=False)
+        else:
+            ax.set_xlabel("Time [ms]")
+    axr = fig.add_subplot(gs[:, 1])
+    span = fit.nu_c.max() - fit.nu_c.min()
+    nn = np.linspace(fit.nu_c.min() - 0.15 * span, fit.nu_c.max() + 0.15 * span, 300)
+    axr.plot(nn, fit.tau(nn), color="k", lw=1.0,
+             label=r"$\alpha=%.2f\pm%.2f$" % (fit.alpha, fit.e_alpha))
+    for row, k in enumerate(order):
+        axr.errorbar(fit.nu_c[k], tau_sub[k], yerr=tau_sub_err[k], fmt="o", ms=4,
+                     color=IBM_PALETTE[row % len(IBM_PALETTE)], label="%.1f MHz" % fit.nu_c[k])
+    axr.set_xlabel("Frequency [MHz]")
+    axr.set_ylabel(r"$\tau$ [ms]")
+    axr.grid(True, alpha=0.3)
+    axr.legend(fontsize=7, loc="lower left")
+    savefig(output, dpi=600, fig=fig)
     plt.close(fig)

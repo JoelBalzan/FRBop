@@ -85,6 +85,9 @@ def main():
                         help="I significance threshold (sigma) for modulation index (default: 3.0).")
     parser.add_argument("--mod-nbins", type=int, default=None,
                         help="Number of time bins for binned modulation index (default: per-sample).")
+    parser.add_argument("--mod-max-err", type=float, default=0.1,
+                        help="Drop time bins whose modulation-index error is >= this, or whose m >= 1 "
+                             "(failed low-S/N fits; default 0.1). The per-bin ACF fit uses --fit-max-lag.")
     parser.add_argument("--dnu-mhz",           type=float, nargs='+', default=None,
                         help="Provide one or more Δν_d values in MHz (skips Lorentzian fitting). "
                              "E.g. --dnu-mhz 0.68 3.2 for two components.")
@@ -236,7 +239,8 @@ def main():
         mi = compute_modulation_index(burst_ds, off_pulse, freq,
                                       i_sigma=args.mod_sigma, nbins=args.mod_nbins,
                                       min_snr=args.threshold_sigma,
-                                      raw_acf=args.raw_acf, freq_mask=freq_mask)
+                                      raw_acf=args.raw_acf, freq_mask=freq_mask,
+                                      max_lag_mhz=args.fit_max_lag, max_err=args.mod_max_err)
         if args.mod_nbins is not None and burst_ds.shape[1] > 1:
             dt = float(np.abs(t_burst[1] - t_burst[0]))
             bin_dur = dt * burst_ds.shape[1] / args.mod_nbins
