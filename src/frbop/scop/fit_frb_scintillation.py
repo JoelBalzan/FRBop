@@ -96,7 +96,8 @@ def main():
                             help="Baseline correct dynamic spectrum.")
     parser.add_argument("--raw-acf", action="store_true",
                         help="Use raw ACF instead of corrected spectrum ACF for Lorentzian fitting.")
-    parser.add_argument("--output",            default=None)
+    parser.add_argument("--output",            default="fit_scint",
+                        help="Output file stem for the figures (default: fit_scint).")
     parser.add_argument("--time-acf-model",    choices=["exp", "gauss"], default="exp")
     parser.add_argument("--fit-max-tau",       type=float, default=100.0)
     parser.add_argument("--tau-ms",            type=float, default=None)
