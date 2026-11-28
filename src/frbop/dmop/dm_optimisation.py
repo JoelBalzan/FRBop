@@ -11,6 +11,7 @@ from frbop.utils.peaks import parse_peak_index_pairs
 from frbop.utils.plotting import set_pub_col, set_pub_style
 from frbop.utils.scrunch import (fscrunch_array, fscrunch_freq,
                                  rescale_peak_indices, tscrunch_array)
+from frbop.utils.stokes_npz import write_stokes_npz
 from frbop.utils.stokes_io import (derive_axes_from_metadata,
                                    extract_stokes_components,
                                    load_stokes_cube_from_npz)
@@ -824,6 +825,18 @@ def main():
 					out_path = output_dir / f"{args.label}_{segment_tag}_structure_max_stokes.npy"
 					np.save(out_path, stokes_cube)
 					print(f"  - Saved structure-max Stokes cube: {out_path}")
+				if dedisp_i is not None and dedisp_q is not None and dedisp_u is not None:
+					parts = [dedisp_i, dedisp_q, dedisp_u] + ([dedisp_v] if dedisp_v is not None else [])
+					try:
+						npz_path = write_stokes_npz(
+							output_dir / f"{args.label}_{segment_tag}_structure_max_stokes.npz",
+							np.stack([np.asarray(arr, dtype=float) for arr in parts], axis=0),
+							freq_mhz, time_out, pol_order="IQUV"[: len(parts)],
+							label=args.label, source="dmop", dm=float(structure_result['dm']),
+						)
+						print(f"  - Saved structure-max Stokes archive: {npz_path}")
+					except ValueError as exc:
+						print(f"  - Skipping structure-max Stokes archive: {exc}")
 
 	if args.single_method is not None and len(all_results) > 0:
 		print(f"\nGenerating single-method comparison plot for {args.single_method}...")

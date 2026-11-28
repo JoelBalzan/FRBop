@@ -11,6 +11,7 @@ from datetime import datetime
 import numpy as np
 
 from frbop.utils.plotting import set_pub_col
+from frbop.utils.stokes_npz import write_stokes_npz
 
 
 def _patch_scipy_bilby_compat(logger=None):
@@ -336,6 +337,21 @@ def load_config(filepath):
                         pass
                 config[section][key] = val
     return config
+
+
+def _write_stokes_archive(frb, outdir, label, stk_debias, parameters, logger):
+    """Write the shared single-file archive {label}_stokes.npz (same data as the _htr_ds*.npy files)."""
+    pdat = frb.get_data(['dsI', 'dsQ', 'dsU', 'dsV', 'freq', 'time'], stk_debias=stk_debias, get=True)
+    stokes = np.stack([pdat[k] for k in ('dsI', 'dsQ', 'dsU', 'dsV')], axis=0)
+    rm = getattr(frb.par, "RM", None)
+    path = write_stokes_npz(
+        os.path.join(outdir, f"{label}_stokes.npz"), stokes, pdat['freq'], pdat['time'],
+        label=label, source="snop", flux_unit="arb",
+        rm_applied=float(rm) if rm is not None else None,
+        params=parameters,
+    )
+    logger.info("Saved Stokes archive %s (stk_debias=%s)", path, stk_debias)
+    return path
 
 
 def main():
@@ -800,7 +816,8 @@ def main():
         name=f"{label}_htr",
         stk_debias=stk_debias
     )
-   
+    stokes_npz_path = _write_stokes_archive(frb, args.outdir, label, stk_debias, parameters, logger)
+
     del frb
     I = np.load(f"{label}_htr_dsI.npy")
     Q = np.load(f"{label}_htr_dsQ.npy")
@@ -825,7 +842,7 @@ def main():
         sys.executable, "-m", "fires",
         "-f", f"{label}_htr",
         "-p", "lvpa",
-        "--obs-data", ".",
+        "--obs-data", str(stokes_npz_path),
         "-v",
         "-o", args.outdir,
         "--config-dir", config_dir,

@@ -7,6 +7,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 from frbop.utils.peaks import parse_peak_index_pairs
+from frbop.utils.stokes_npz import read_stokes_npz
 from frbop.utils.peaks import select_peaks_manual as shared_select_peaks_manual
 from frbop.utils.windows import find_onpulse_window, find_peak_regions
 
@@ -37,7 +38,9 @@ def load_stokes_data(i_file: Optional[str] = None,
     v_file : str, optional
         Path to Stokes V file
     cube_file : str, optional
-        Path to Stokes cube file containing I,Q,U,(V).
+        Path to Stokes cube file containing I,Q,U,(V), or a shared ``*_stokes.npz``
+        archive (then the frequency and time axes come from the archive unless
+        ``freq_file`` / ``time_file`` are given).
     stokes_axis : int
         Axis index of the Stokes dimension in ``cube_file``.
     freq_file : str, optional
@@ -77,7 +80,13 @@ def load_stokes_data(i_file: Optional[str] = None,
             return np.loadtxt(filename)
 
     # Load data either from a cube or separate I/Q/U(/V) files
-    if cube_file:
+    npz_freq_mhz = npz_time_ms = None
+    if cube_file and str(cube_file).endswith('.npz'):
+        # Shared single-file archive: cube is (4, nfreq, ntime) and carries its own axes
+        cube, npz_freq_mhz, npz_time_ms, _ = read_stokes_npz(cube_file)
+        stokes_i, stokes_q, stokes_u, stokes_v = cube
+        print(f"  Loaded Stokes archive: {cube_file}")
+    elif cube_file:
         cube = np.asarray(load_file(cube_file))
         if cube.ndim < 2:
             raise ValueError("Stokes cube must have at least 2 dimensions")
@@ -122,6 +131,9 @@ def load_stokes_data(i_file: Optional[str] = None,
             print(f"  Converted from GHz to Hz")
         elif freq_unit.lower() != 'hz':
             print(f"  Warning: Unknown frequency unit '{freq_unit}', assuming Hz")
+    elif npz_freq_mhz is not None:
+        freq_hz = npz_freq_mhz * 1e6
+        print(f"  Frequency axis from archive: {len(freq_hz)} channels")
     else:
         if stokes_i.ndim == 2:
             n_freq = stokes_i.shape[freq_axis]
@@ -145,6 +157,9 @@ def load_stokes_data(i_file: Optional[str] = None,
             print(f"  Converted from μs to seconds")
         elif time_unit.lower() != 's':
             print(f"  Warning: Unknown time unit '{time_unit}', assuming seconds")
+    elif npz_time_ms is not None:
+        time_array = npz_time_ms * 1e-3
+        print(f"  Time axis from archive: {len(time_array)} samples (converted ms to s)")
     elif stokes_i.ndim == 2:
         n_time = stokes_i.shape[time_axis]
         time_array = np.arange(n_time)

@@ -35,6 +35,7 @@ from frbop.utils.linear_pol import debiased_linear_from_qu
 from frbop.utils.noise import noise_from_first_fraction
 from frbop.utils.scrunch import tscrunch_array
 from frbop.utils.significance import build_pa_mask
+from frbop.utils.stokes_npz import read_stokes_npz
 
 from .rvm_fitter import fit_rvm
 from .rvm_plotting import plot_grid_chi2, plot_rvm_corner, plot_rvm_fit
@@ -122,7 +123,7 @@ def main() -> None:
     parser.add_argument("-u", "--stokes-u", default=None,
                         help="Stokes U file (.npy / .txt)")
     parser.add_argument("-c", "--stokes-cube", default=None,
-                        help="Stokes cube (I, Q, U, [V]) — axis 0 is Stokes")
+                        help="Stokes cube (I, Q, U, [V]) — axis 0 is Stokes; a *_stokes.npz archive also supplies the time axis")
     parser.add_argument("-t", "--time", help="Time file (ms)")
 
     # Averaging
@@ -181,7 +182,12 @@ def main() -> None:
     print("RVM FITTING FOR STOKES Q/U DATA")
     print("=" * 60)
 
-    if args.stokes_cube:
+    npz_time_ms = None
+    if args.stokes_cube and args.stokes_cube.endswith(".npz"):
+        print("\nLoading Stokes archive ...")
+        cube, _, npz_time_ms, _ = read_stokes_npz(args.stokes_cube)
+        stokes_i, stokes_q, stokes_u = cube[0], cube[1], cube[2]
+    elif args.stokes_cube:
         print("\nLoading Stokes cube ...")
         cube = np.load(args.stokes_cube)
         if cube.ndim < 2:
@@ -258,8 +264,13 @@ def main() -> None:
     print(f"  Stokes U range: [{stokes_u.min():.4g}, {stokes_u.max():.4g}]")
 
     # ── Time / phase array ──────────────────────────────────────────
+    time_vals = None
     if args.time:
         time_vals = _load(args.time)
+    elif npz_time_ms is not None and npz_time_ms.size == n_pts:
+        time_vals = npz_time_ms
+        print("  Time axis from Stokes archive")
+    if time_vals is not None:
         if len(time_vals) != n_pts:
             parser.error(f"Time array length {len(time_vals)} != "
                          f"{n_pts} data points")

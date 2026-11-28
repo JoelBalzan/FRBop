@@ -14,6 +14,7 @@ from frbop.scop.scattering_index import fit_scattering_index_from_frequencies
 from frbop.utils.peaks import (parse_peak_index_pairs,
                                split_frequency_bands_equal,
                                split_frequency_bands_equal_snr)
+from frbop.utils.stokes_npz import read_stokes_npz
 from frbop.utils.plotting import (pub_figsize, savefig, set_pub_col,
                                   set_pub_style)
 from frbop.utils.scrunch import rescale_peak_indices, tscrunch_array
@@ -21,7 +22,7 @@ from frbop.utils.scrunch import rescale_peak_indices, tscrunch_array
 
 def main():
     parser = argparse.ArgumentParser(description="Fit scattering timescale from dynamic spectrum files")
-    parser.add_argument("ds", nargs="?", default="FRB_250607_htr_dsI.npy", help="Dynamic spectrum .npy file (nfreq x ntime) or Stokes cube (4 x nfreq x ntime); auto-detected")
+    parser.add_argument("ds", nargs="?", default="FRB_250607_htr_dsI.npy", help="Dynamic spectrum .npy file (nfreq x ntime), Stokes cube (4 x nfreq x ntime), or *_stokes.npz archive (then --freq/--time are ignored); auto-detected")
     parser.add_argument("--freq", default="FRB_250607_htr_freq.npy", help="Frequency axis .npy file [MHz]")
     parser.add_argument("--time", default="FRB_250607_htr_time.npy", help="Time axis .npy file [ms]")
     parser.add_argument(
@@ -76,9 +77,13 @@ def main():
     args = parser.parse_args()
 
     # Load data — auto-detect Stokes cube (4 x nfreq x ntime) vs plain DS (nfreq x ntime)
-    ds_raw = np.load(args.ds)
-    freq = np.load(args.freq)
-    time = np.load(args.time)
+    if args.ds.endswith(".npz"):
+        # Shared single-file archive: Stokes cube plus its own freq [MHz] and time [ms] axes
+        ds_raw, freq, time, _ = read_stokes_npz(args.ds)
+    else:
+        ds_raw = np.load(args.ds)
+        freq = np.load(args.freq)
+        time = np.load(args.time)
     time = time.astype(float)
 
     has_stokes = ds_raw.ndim == 3 and ds_raw.shape[0] == 4
