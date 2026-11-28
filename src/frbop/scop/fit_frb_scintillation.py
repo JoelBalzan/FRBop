@@ -11,6 +11,7 @@ from scipy.stats import f as f_dist
 F_TEST_P_THRESH = 0.01
 
 from frbop.scop import acf
+from frbop.utils.stokes_io import load_dspec_with_axes
 from frbop.scop.acf import autocorr
 from frbop.scop.band_analysis import (convert_mhz_to_frequency_indices,
                                       fit_scintillation_band_power_law,
@@ -46,7 +47,8 @@ from frbop.utils.plotting import (set_pub_col, set_pub_style)
 
 def main():
     parser = argparse.ArgumentParser(description="Fit FRB scintillation from dynamic spectrum files")
-    parser.add_argument("ds",   nargs="?", default="FRB_250607_htr_dsI.npy")
+    parser.add_argument("ds",   nargs="?", default="FRB_250607_htr_dsI.npy",
+                        help="Stokes I dynamic spectrum .npy, or a *_stokes.npz archive (then --freq/--time are ignored)")
     parser.add_argument("--freq", default="FRB_250607_htr_freq.npy")
     parser.add_argument("--time", default="FRB_250607_htr_time.npy")
     parser.add_argument("--smooth",            type=int,   default=1)
@@ -127,9 +129,10 @@ def main():
     # ------------------------------------------------------------------
     # Load data
     # ------------------------------------------------------------------
-    ds   = np.load(args.ds)
-    freq = np.load(args.freq)
-    time = np.load(args.time).astype(float)
+    ds, freq, time, _ = load_dspec_with_axes(args.ds, args.freq, args.time)
+    if ds.ndim == 3:            # Stokes cube or archive: scintillation uses Stokes I
+        ds = ds[0]
+    time = time.astype(float)
 
     if ds.shape[0] != len(freq):
         ds = ds.T

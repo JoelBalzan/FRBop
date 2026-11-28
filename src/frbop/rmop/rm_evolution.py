@@ -34,6 +34,8 @@ from typing import Dict, Optional, Sequence, Tuple
 import numpy as np
 from scipy import stats
 
+from frbop.utils.stokes_io import load_dspec_with_axes
+
 from .fitter import RMFitter, fit_rm_time_series
 
 C = 299792458.0
@@ -172,15 +174,15 @@ def halfband_test(freq_hz, ds, time, window_idx, n_bins, offpulse_std, split_fre
 
 def load_cube(ds_path, freq_path, time_path, flag_path=None):
     """Load a (4, nchan, ntime) cube; return ascending freq [Hz], cube with flagged channels NaN, time [ms]."""
-    ds = np.load(ds_path).astype(float)
-    f = np.load(freq_path).astype(float)
+    ds, f, t, flag = load_dspec_with_axes(ds_path, freq_path, time_path)
+    ds, f, t = ds.astype(float), f.astype(float), t.astype(float)
     f = f * 1e6 if np.nanmax(f) < 1e5 else f
-    t = np.load(time_path).astype(float)
     o = np.argsort(f)
     ds, f = ds[:, o, :], f[o]
     if flag_path:
-        flag = np.load(flag_path).astype(bool)[o]
-        ds[:, flag, :] = np.nan
+        flag = np.load(flag_path).astype(bool)
+    if flag is not None:
+        ds[:, flag[o], :] = np.nan
     return f, ds, t
 
 
@@ -244,9 +246,9 @@ def plot_rm_evolution(r: Dict, output, pub_col=1):
 
 def main(argv: Optional[Sequence[str]] = None):
     ap = argparse.ArgumentParser(description="Time-resolved RM / PA evolution tests (binned RM synthesis)")
-    ap.add_argument("ds", help="Stokes cube (4 x nchan x ntime) .npy")
-    ap.add_argument("--freq", required=True, help="Frequency axis .npy [MHz or Hz]")
-    ap.add_argument("--time", required=True, help="Time axis .npy [ms]")
+    ap.add_argument("ds", help="Stokes cube (4 x nchan x ntime) .npy, or *_stokes.npz archive")
+    ap.add_argument("--freq", default=None, help="Frequency axis .npy [MHz or Hz] (not needed for a .npz archive)")
+    ap.add_argument("--time", default=None, help="Time axis .npy [ms] (not needed for a .npz archive)")
     ap.add_argument("--flag", default=None, help="Boolean flagged-channel mask .npy (same order as --freq)")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--window-idx", type=int, nargs=2, metavar=("I0", "I1"),

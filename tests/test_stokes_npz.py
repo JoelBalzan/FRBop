@@ -66,3 +66,26 @@ def test_snop_writes_archive(tmp_path, cube):
     assert seen["stk_debias"] is True and meta["source"] == "snop" and meta["rm_applied"] == 12.0
     np.testing.assert_allclose(out, dspec, rtol=1e-6)
     np.testing.assert_array_equal(f, freq)
+
+
+def test_load_dspec_with_axes_and_rm_evolution(tmp_path, cube):
+    from frbop.rmop.rm_evolution import load_cube
+    from frbop.utils.stokes_io import load_dspec_with_axes
+
+    dspec, freq, time = cube
+    mask = np.zeros(8, bool)
+    mask[2] = True
+    npz = write_stokes_npz(tmp_path / "a_stokes.npz", dspec, freq, time, chan_mask=mask)
+    for name, arr in (("ds", dspec), ("f", freq), ("t", time), ("m", mask)):
+        np.save(tmp_path / f"{name}.npy", arr)
+    data, f, t, m = load_dspec_with_axes(str(npz))
+    np.testing.assert_array_equal(m, mask)
+    with pytest.raises(ValueError):
+        load_dspec_with_axes(str(tmp_path / "ds.npy"))
+
+    f1, ds1, t1 = load_cube(str(tmp_path / "ds.npy"), str(tmp_path / "f.npy"), str(tmp_path / "t.npy"),
+                            str(tmp_path / "m.npy"))
+    f2, ds2, t2 = load_cube(str(npz), None, None)
+    np.testing.assert_array_equal(f1, f2)
+    np.testing.assert_array_equal(t1, t2)
+    np.testing.assert_allclose(ds2, ds1, rtol=1e-6)    # same flagged channel is NaN in both

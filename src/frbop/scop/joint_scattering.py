@@ -52,6 +52,7 @@ from scipy import stats
 from scipy.optimize import least_squares, nnls
 
 from frbop.scop.models import scattered_gaussian
+from frbop.utils.stokes_io import load_dspec_with_axes
 
 SIGMA_MIN = 0.01   # ms, lower bound on intrinsic component widths
 SCREENS = ("thin", "thick", "uniform")
@@ -302,19 +303,12 @@ def compare_nested(simple: JointFit, full: JointFit, n_points):
 
 
 # ---------------------------------------------------------------------- CLI
-def _load_stokes_i(path):
-    ds = np.load(path)
-    if ds.ndim == 3 and ds.shape[0] == 4:
-        ds = ds[0]
-    return ds
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Joint multi-component scattering fit across subbands "
                                              "(shared intrinsic shape, tau = tau_ref (nu/nu_ref)^alpha)")
-    ap.add_argument("ds", help="Stokes I dynamic spectrum (nchan x ntime) or Stokes cube (4 x nchan x ntime) .npy")
-    ap.add_argument("--freq", required=True, help="Frequency axis .npy [MHz]")
-    ap.add_argument("--time", required=True, help="Time axis .npy [ms]")
+    ap.add_argument("ds", help="Stokes I dynamic spectrum (nchan x ntime), Stokes cube (4 x nchan x ntime) .npy, or *_stokes.npz archive")
+    ap.add_argument("--freq", default=None, help="Frequency axis .npy [MHz] (not needed for a .npz archive)")
+    ap.add_argument("--time", default=None, help="Time axis .npy [ms] (not needed for a .npz archive)")
     ap.add_argument("--flag", default=None, help="Optional boolean flagged-channel mask .npy")
     ap.add_argument("--n-sub", type=int, default=4, help="Number of equal-width subbands (default 4)")
     ap.add_argument("-tscr", "--tscrunch", type=int, default=2, help="Time averaging factor (default 2)")
@@ -344,12 +338,14 @@ def main(argv=None):
     ap.add_argument("--no-plot", action="store_true")
     args = ap.parse_args(argv)
 
-    ds = _load_stokes_i(args.ds)
-    freq = np.load(args.freq).astype(float)
-    time = np.load(args.time).astype(float)
+    ds, freq, time, flag = load_dspec_with_axes(args.ds, args.freq, args.time)
+    if ds.ndim == 3 and ds.shape[0] == 4:
+        ds = ds[0]
+    freq, time = freq.astype(float), time.astype(float)
     if ds.shape[0] != len(freq):
         ds = ds.T
-    flag = np.load(args.flag).astype(bool) if args.flag else None
+    if args.flag:
+        flag = np.load(args.flag).astype(bool)
 
     t, prof, err, nu_c, edges = build_subband_profiles(
         ds, freq, time, args.n_sub, args.tscrunch, tuple(args.fit_window), tuple(args.offpulse), flag)

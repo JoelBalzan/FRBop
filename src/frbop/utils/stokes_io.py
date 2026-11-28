@@ -7,6 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
+from frbop.utils.stokes_npz import read_stokes_npz
+
 
 def normalise_pol_order(pol_order) -> str:
 	"""Convert a polarization order value to a compact uppercase string."""
@@ -133,3 +135,19 @@ def derive_axes_from_metadata(metadata, nchan: int, nsamp: int):
 			time_ms = np.arange(nsamp, dtype=float) * tsamp_s * 1_000.0
 
 	return freq_mhz, time_ms
+
+def load_dspec_with_axes(ds_path, freq_path=None, time_path=None):
+	"""
+	Load a dynamic spectrum or Stokes cube with its frequency [MHz] and time [ms] axes.
+
+	A shared ``*_stokes.npz`` archive supplies its own axes (and ``chan_mask`` if stored), so
+	``freq_path`` / ``time_path`` are ignored for it. Otherwise all three .npy files are loaded.
+	Returns (data, freq, time, chan_mask) with chan_mask None when not available.
+	"""
+	if str(ds_path).endswith(".npz"):
+		cube, freq, time, meta = read_stokes_npz(ds_path)
+		mask = meta.get("chan_mask")
+		return cube, freq, time, None if mask is None else np.asarray(mask, dtype=bool)
+	if freq_path is None or time_path is None:
+		raise ValueError("--freq and --time are required unless the input is a *_stokes.npz archive")
+	return np.load(ds_path), np.load(freq_path), np.load(time_path), None
