@@ -48,7 +48,7 @@ def main():
     add_burst_gating(parser, smooth=5, threshold=3.0)
     add_tscrunch(parser, help="Time scrunch factor applied before burst finding and scattering fits (average every N time bins)")
     add_peak_selection(parser)
-    add_output(parser, default=None, ext="png", pub_col=2, no_plot=False,
+    add_output(parser, default=None, ext="png", pub_col=2,
                help="Output figure name; without an extension, --ext is appended (default: no figure files)")
     parser.add_argument("--pa-joint-fit", action="store_true", help="Also fit PA_k(t) = psi0(t) + RM(t) lambda_k^2 across subbands (unsmoothed) and plot psi0(t), RM(t)")
     parser.add_argument("--pa-decimate", type=int, default=4, help="Time decimation for --pa-joint-fit (default: 4)")
@@ -258,63 +258,65 @@ def main():
             else:
                 print(f"  tau({ref_freq:.3f} MHz) = {tau_at_ref:.3e} ms (underflowed; try different freq range)")
 
-        # Shared plotting setup
-        set_pub_col(args.pub_col)
-        set_pub_style(use_latex=False)
-        fig_width, _ = pub_figsize()
-        t_burst_plot = time[onpulse_mask]
+        # Subband figures (and the --pa-joint-fit, which is reported through its figure)
+        if not args.no_plot:
+            # Shared plotting setup
+            set_pub_col(args.pub_col)
+            set_pub_style(use_latex=False)
+            fig_width, _ = pub_figsize()
+            t_burst_plot = time[onpulse_mask]
 
-        # Combined subband diagnostic + PA plot (when Stokes data is available)
-        pa_band_info = None
-        if band_regions is not None and fit_details is not None and len(fit_details['freq']) > 0 and has_stokes and burst_ds_q is not None and burst_ds_u is not None:
-            plot_subband_diagnostic(
-                fit_details, t_burst_plot, args.output,
-                scattering_index, fitted_index_err, tau_at_ref, ref_freq,
-            )
-            sorted_bands = sorted(
-                [(float(np.nanmean(freq[lo:hi])), lo, hi) for lo, hi in band_regions if hi > lo],
-                key=lambda x: -x[0],
-            )
-            pa_band_info = plot_subband_diagnostic_pa(
-                fit_details, t_burst_plot, args.output,
-                scattering_index, fitted_index_err, tau_at_ref, ref_freq,
-                sorted_bands, burst_ds, burst_ds_q, burst_ds_u,
-                freq, ds, ntime,
-                ds_q_full=ds_q_full,
-                ds_u_full=ds_u_full,
-            )
-            plot_pa_summary(pa_band_info, t_burst_plot, fig_width, args.output)
-            if args.pa_joint_fit:
-                plot_pa_joint_fit(
-                    subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst_plot, freq,
-                                         ds_q_full, ds_u_full, ntime,
-                                         decimate=args.pa_decimate, snr_min=args.pa_snr_min,
-                                         tail_window=args.pa_tail_window),
-                    fig_width, args.output)
-        elif band_regions is not None and fit_details is not None and len(fit_details['freq']) > 0:
-            plot_subband_diagnostic(
-                fit_details, t_burst_plot, args.output,
-                scattering_index, fitted_index_err, tau_at_ref, ref_freq,
-            )
-        elif band_regions is not None and has_stokes and burst_ds_q is not None and burst_ds_u is not None:
-            sorted_bands = sorted(
-                [(float(np.nanmean(freq[lo:hi])), lo, hi) for lo, hi in band_regions if hi > lo],
-                key=lambda x: -x[0],
-            )
-            pa_band_info = plot_subband_pa(
-                sorted_bands, burst_ds, burst_ds_q, burst_ds_u,
-                t_burst_plot, None, freq, fig_width, ds, ntime, args.output,
-                ds_q_full=ds_q_full,
-                ds_u_full=ds_u_full,
-            )
-            plot_pa_summary(pa_band_info, t_burst_plot, fig_width, args.output)
-            if args.pa_joint_fit:
-                plot_pa_joint_fit(
-                    subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst_plot, freq,
-                                         ds_q_full, ds_u_full, ntime,
-                                         decimate=args.pa_decimate, snr_min=args.pa_snr_min,
-                                         tail_window=args.pa_tail_window),
-                    fig_width, args.output)
+            # Combined subband diagnostic + PA plot (when Stokes data is available)
+            pa_band_info = None
+            if band_regions is not None and fit_details is not None and len(fit_details['freq']) > 0 and has_stokes and burst_ds_q is not None and burst_ds_u is not None:
+                plot_subband_diagnostic(
+                    fit_details, t_burst_plot, args.output,
+                    scattering_index, fitted_index_err, tau_at_ref, ref_freq,
+                )
+                sorted_bands = sorted(
+                    [(float(np.nanmean(freq[lo:hi])), lo, hi) for lo, hi in band_regions if hi > lo],
+                    key=lambda x: -x[0],
+                )
+                pa_band_info = plot_subband_diagnostic_pa(
+                    fit_details, t_burst_plot, args.output,
+                    scattering_index, fitted_index_err, tau_at_ref, ref_freq,
+                    sorted_bands, burst_ds, burst_ds_q, burst_ds_u,
+                    freq, ds, ntime,
+                    ds_q_full=ds_q_full,
+                    ds_u_full=ds_u_full,
+                )
+                plot_pa_summary(pa_band_info, t_burst_plot, fig_width, args.output)
+                if args.pa_joint_fit:
+                    plot_pa_joint_fit(
+                        subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst_plot, freq,
+                                             ds_q_full, ds_u_full, ntime,
+                                             decimate=args.pa_decimate, snr_min=args.pa_snr_min,
+                                             tail_window=args.pa_tail_window),
+                        fig_width, args.output)
+            elif band_regions is not None and fit_details is not None and len(fit_details['freq']) > 0:
+                plot_subband_diagnostic(
+                    fit_details, t_burst_plot, args.output,
+                    scattering_index, fitted_index_err, tau_at_ref, ref_freq,
+                )
+            elif band_regions is not None and has_stokes and burst_ds_q is not None and burst_ds_u is not None:
+                sorted_bands = sorted(
+                    [(float(np.nanmean(freq[lo:hi])), lo, hi) for lo, hi in band_regions if hi > lo],
+                    key=lambda x: -x[0],
+                )
+                pa_band_info = plot_subband_pa(
+                    sorted_bands, burst_ds, burst_ds_q, burst_ds_u,
+                    t_burst_plot, None, freq, fig_width, ds, ntime, args.output,
+                    ds_q_full=ds_q_full,
+                    ds_u_full=ds_u_full,
+                )
+                plot_pa_summary(pa_band_info, t_burst_plot, fig_width, args.output)
+                if args.pa_joint_fit:
+                    plot_pa_joint_fit(
+                        subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst_plot, freq,
+                                             ds_q_full, ds_u_full, ntime,
+                                             decimate=args.pa_decimate, snr_min=args.pa_snr_min,
+                                             tail_window=args.pa_tail_window),
+                        fig_width, args.output)
 
     # Frequency-integrated pulse profile and scattered-Gaussian fit for t_scatt
     pulse_profile = np.nanmean(burst_ds, axis=0)
@@ -382,7 +384,7 @@ def main():
             print(f"FWHM_scatter = {fwhm_scatter:.6f} ms")
 
             # Optional plot with FWHM markers (publication style)
-            if args.output:
+            if args.output and not args.no_plot:
                 set_pub_col(args.pub_col)
                 set_pub_style(use_latex=False)
 
