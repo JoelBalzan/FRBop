@@ -1,8 +1,8 @@
 """Astrophysical helpers for scintillation calculations."""
 
 from astropy import units as u
-from astropy.coordinates import Distance, SkyCoord
-from astropy.cosmology import WMAP5, Planck18
+from astropy.coordinates import SkyCoord
+from astropy.cosmology import Planck18
 
 
 def scale_scintillation_bandwidth(delta_nu_d_mhz, nu_from_mhz, nu_to_mhz, alpha=4.0):

@@ -6,12 +6,7 @@ import numpy as np
 
 from frbop.utils.linear_pol import debiased_linear_from_qu, pa_degrees_from_qu
 from frbop.utils.noise import noise_from_first_fraction
-from frbop.utils.significance import (
-	apply_min_run,
-	build_pa_mask,
-	l_significance_mask,
-	longest_true_run,
-)
+from frbop.utils.significance import build_pa_mask, l_significance_mask
 
 
 class PolarisationMixin:

@@ -11,67 +11,13 @@ from datetime import datetime
 import numpy as np
 
 from frbop.utils.plotting import set_pub_col
+from frbop.utils.compat import patch_scipy_for_bilby
 from frbop.utils.stokes_npz import write_stokes_npz
-
-
-def _patch_scipy_bilby_compat(logger=None):
-    """Patch known bilby/scipy symbol mismatches for older bilby releases."""
-    try:
-        import scipy.special._ufuncs as _ufuncs
-    except Exception:
-        return
-
-    alias_map = {
-        "btdtr": "bdtr",
-        "btdtri": "bdtri",
-        "btdtria": "bdtria",
-    }
-    for missing_name, fallback_name in alias_map.items():
-        if hasattr(_ufuncs, missing_name):
-            continue
-        if hasattr(_ufuncs, fallback_name):
-            setattr(_ufuncs, missing_name, getattr(_ufuncs, fallback_name))
-            if logger:
-                logger.warning(
-                    "Applied scipy compatibility shim: scipy.special._ufuncs.%s -> %s",
-                    missing_name,
-                    fallback_name,
-                )
-
-
-def _patch_scipy_missing_symbol(missing_name: str, logger=None) -> bool:
-    """Patch a single missing scipy.special._ufuncs symbol if a safe alias exists."""
-    try:
-        import scipy.special._ufuncs as _ufuncs
-    except Exception:
-        return False
-
-    if hasattr(_ufuncs, missing_name):
-        return True
-
-    candidates = []
-    if missing_name.startswith("btd"):
-        # bilby expects older beta-CDF names that map to binomial-CDF symbols
-        candidates.append("bd" + missing_name[3:])
-    if missing_name.startswith("std"):
-        candidates.append("sd" + missing_name[3:])
-
-    for cand in candidates:
-        if hasattr(_ufuncs, cand):
-            setattr(_ufuncs, missing_name, getattr(_ufuncs, cand))
-            if logger:
-                logger.warning(
-                    "Applied scipy compatibility shim: scipy.special._ufuncs.%s -> %s",
-                    missing_name,
-                    cand,
-                )
-            return True
-    return False
 
 
 def _import_frb_class(logger=None):
     """Import ILEX FRB, with a headless fallback for Tk backend failures."""
-    _patch_scipy_bilby_compat(logger=logger)
+    patch_scipy_for_bilby(logger=logger)
 
     for _ in range(4):
         try:
@@ -79,19 +25,6 @@ def _import_frb_class(logger=None):
             return FRB
         except ImportError as exc:
             msg = str(exc)
-
-            match = re.search(
-                r"cannot import name '([^']+)' from 'scipy\.special\._ufuncs'",
-                msg,
-            )
-            if match:
-                missing = match.group(1)
-                patched = _patch_scipy_missing_symbol(missing, logger=logger)
-                if patched:
-                    sys.modules.pop("ilex.frb", None)
-                    sys.modules.pop("ilex.pyfit", None)
-                    sys.modules.pop("bilby", None)
-                    continue
 
             if "Tcl_SetVar" in msg or "backend_tkagg" in msg:
                 # RM-Tools imports NavigationToolbar2Tk even for non-interactive runs.

@@ -5,23 +5,9 @@ import numpy as np
 from frbop.scop.acf import autocorr
 from frbop.scop.fit_utils import build_fit_diagnostics, fit_with_restarts
 from frbop.scop.models import lorentzian
-from frbop.utils.peaks import \
-    select_frequency_bands_manual as shared_select_frequency_bands_manual
+from frbop.utils.peaks import select_frequency_bands_manual  # noqa: F401  (re-exported)
 
 
-def select_frequency_bands_manual(
-    freq_axis, spectrum, *,
-    title='Click start/end bounds for each frequency band (close window when done)',
-    x_label='Frequency [MHz]', y_label='Flux', exclusive_end=True,
-):
-    return shared_select_frequency_bands_manual(
-        freq_axis,
-        spectrum,
-        title=title,
-        x_label=x_label,
-        y_label=y_label,
-        exclusive_end=exclusive_end,
-    )
 def convert_mhz_to_frequency_indices(freq_axis: np.ndarray, mhz_values: list[float], N: int) -> list[tuple[int, int]]:
     """
     Convert MHz frequency pairs to (start_idx, stop_idx) tuples.

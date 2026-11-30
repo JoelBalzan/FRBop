@@ -1,6 +1,5 @@
 import argparse
 
-import matplotlib.pyplot as plt
 import numpy as np
 from scipy.optimize import curve_fit
 from scipy.stats import f as f_dist
@@ -19,7 +18,8 @@ from frbop.scop.band_analysis import (convert_mhz_to_frequency_indices,
                                       select_frequency_bands_manual)
 from frbop.scop.fit_utils import (_decode_lorentzian_components,
                                   build_fit_diagnostics, fit_with_restarts)
-from frbop.scop.gating import (find_burst_window, select_peak_fwhm_manual,
+from frbop.utils.windows import find_burst_window
+from frbop.scop.gating import (select_peak_fwhm_manual,
                                select_peaks_manual)
 from frbop.scop.models import (lorentzian, lorentzian_2c, lorentzian_3c,
                                scattered_gaussian)

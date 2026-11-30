@@ -6,35 +6,18 @@ import os
 import re
 import sys
 import warnings
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 import numpy as np
 from RMtools_1D.do_RMclean_1D import run_rmclean
 from RMtools_1D.do_RMsynth_1D import run_rmsynth
 from scipy.optimize import curve_fit
 
-from frbop.utils.linear_pol import debiased_linear_from_qu
+from frbop.utils.compat import patch_scipy_for_bilby
 
 from .diagnostics import summarize_posterior
 
 warnings.filterwarnings('ignore')
-
-
-def _patch_scipy_bilby_compat() -> None:
-    """Patch known bilby/scipy symbol mismatches for older bilby releases."""
-    try:
-        import scipy.special._ufuncs as _ufuncs
-    except Exception:
-        return
-    alias_map = {
-        "btdtr": "bdtr",
-        "btdtri": "bdtri",
-        "btdtria": "bdtria",
-    }
-    for missing_name, fallback_name in alias_map.items():
-        if hasattr(_ufuncs, missing_name) or not hasattr(_ufuncs, fallback_name):
-            continue
-        setattr(_ufuncs, missing_name, getattr(_ufuncs, fallback_name))
 
 
 class RMFitter:
@@ -343,7 +326,7 @@ class RMFitter:
         sampler : str
             bilby sampler name (default: dynesty).
         """
-        _patch_scipy_bilby_compat()
+        patch_scipy_for_bilby()
         for _ in range(4):
             try:
                 from rmnest.fit_RM import RMNest

@@ -1,8 +1,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 
-from frbop.utils.peaks import parse_peak_index_pairs
-from frbop.utils.plotting import IBM_PALETTE, pub_figsize, savefig, set_pub_col
+from frbop.utils.plotting import IBM_PALETTE, pub_figsize, savefig
 
 
 def plot_time_lag_correlation(lags_seconds, Cx, Cy, lags_seconds_y=None,

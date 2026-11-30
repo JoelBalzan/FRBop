@@ -6,10 +6,8 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
-from frbop.utils.peaks import parse_peak_index_pairs
 from frbop.utils.stokes_npz import read_stokes_npz
 from frbop.utils.peaks import select_peaks_manual as shared_select_peaks_manual
-from frbop.utils.windows import find_onpulse_window, find_peak_regions
 
 
 def load_stokes_data(i_file: Optional[str] = None,

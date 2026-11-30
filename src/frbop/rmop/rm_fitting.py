@@ -14,12 +14,14 @@ from frbop.utils.peaks import (parse_peak_index_pairs,
                                split_frequency_bands_equal_snr)
 from frbop.utils.plotting import set_pub_style
 from frbop.utils.scrunch import rescale_peak_indices, tscrunch_array
+from frbop.utils.linear_pol import debiased_linear_from_qu
 from frbop.utils.significance import stokes_i_snr_mask
+from frbop.utils.windows import find_onpulse_window
 
 from .constants import set_pub_col
-from .data_io import find_onpulse_window, load_stokes_data, select_peaks_manual
+from .data_io import load_stokes_data, select_peaks_manual
 from .diagnostics import time_series_sigma_rm_diagnostic
-from .fitter import RMFitter, debiased_linear_from_qu, fit_rm_time_series
+from .fitter import RMFitter, fit_rm_time_series
 from .poincare_tilt import plot_poincare_tilt, poincare_tilt_test, print_tilt_summary
 from .plotting import (plot_burns_law_fits, plot_poincare_projections,
                        plot_poincare_projections_frequency,

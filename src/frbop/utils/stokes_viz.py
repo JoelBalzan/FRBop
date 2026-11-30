@@ -9,8 +9,7 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 import numpy as np
 
-from frbop.utils.plotting import (pub_grid_figsize, savefig, set_pub_col,
-                                  set_pub_style)
+from frbop.utils.plotting import savefig, set_pub_col, set_pub_style
 
 
 def plot_stokes_cube_summary(

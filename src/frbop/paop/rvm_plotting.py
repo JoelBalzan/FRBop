@@ -1,12 +1,12 @@
 """RVM fitting visualisation: PA-fit panel, corner plot, grid χ² map."""
 
-from typing import Dict, Optional
+from typing import Optional
 
 import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
 import numpy as np
 
-from .rvm_model import iau_pa_from_qu, intensity_from_qu, rvm_pa
+from .rvm_model import iau_pa_from_qu, intensity_from_qu
 
 try:
     import corner

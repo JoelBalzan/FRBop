@@ -18,13 +18,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.gridspec import GridSpec
 from scipy.optimize import curve_fit
-from scipy.special import erfc
 
 from frbop.utils.peaks import (select_frequency_bands_manual,
                                split_frequency_bands_equal,
                                split_frequency_bands_equal_snr)
-from frbop.utils.plotting import (FULL_PAGE_WIDTH_IN, IBM_PALETTE, pub_figsize,
-                                  savefig)
+from frbop.utils.plotting import IBM_PALETTE, pub_figsize, savefig
 from frbop.utils.scrunch import tscrunch_array
 from frbop.utils.significance import (l_significance_mask,
                                       snr_mask_with_fallback)
@@ -2396,7 +2394,7 @@ def plot_rm_time_series(time_array: np.ndarray,
 	rm_fit_start_ms : if set, overlay the weighted straight-line fit to the binned RMs with
 		t > rm_fit_start_ms (ms), i.e. dRM/dt as computed by ``frbop rm-evol --fit-start``.
 	"""
-	from .data_io import find_peak_regions  # local import to avoid circular
+	from frbop.utils.windows import find_peak_regions
 
 	_xlim_full_time = full_time_series  # save before local variable overwrites it
 	_peak_bounds = peak_mask_bounds  # save before local variable overwrites it

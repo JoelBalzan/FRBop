@@ -8,7 +8,7 @@ COMMANDS = {
     "ln": ("Lensing search", "frbop.lnop.lnop_cli"),
     "pa": ("PA / RVM fitting", "frbop.paop.paop_cli"),
     "rm": ("RM fitting", "frbop.rmop.rm_fitting"),
-    "rm-tau": ("RM-tau correlation", "frbop.rmop.rm_tau_correlation"),
+    "rm-tau": ("RM-tau correlation", "frbop.rmop.rm_tau.rm_tau_correlation"),
     "rm-evol": ("Time-resolved RM / PA evolution tests", "frbop.rmop.rm_evolution"),
     "scint": ("Scintillation fit", "frbop.scop.fit_frb_scintillation"),
     "scatt": ("Scattering timescale fit", "frbop.scop.fit_scattering_timescale"),

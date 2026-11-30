@@ -4,7 +4,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.optimize import curve_fit
 
-from frbop.scop.gating import find_burst_window, select_peaks_manual
+from frbop.scop.gating import select_peaks_manual
+from frbop.utils.windows import find_burst_window
 from frbop.scop.models import scattered_gaussian
 from frbop.scop.plotting import (plot_pa_joint_fit, plot_pa_summary,
                                  plot_subband_diagnostic,
