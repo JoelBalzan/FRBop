@@ -50,7 +50,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "  frbop dm --stokes-i I.npy --freq freq.npy --time time.npy\n"
             "  frbop pa -q Q.npy -u U.npy --time time.npy --period-ms 1.6\n"
             "  frbop rm -i I.npy -q Q.npy -u U.npy --freq freq.npy\n"
-            "  frbop rm-tau --sigma-rm 30 --sigma-rm-err 2 --rm 400 --tau 0.5\n"
+            "  frbop rm-tau --sigma-rm 30 --sigma-rm-err 2 --rm 400 --tau 0.5 --freq 1300\n"
             "  frbop rm-evol ds.npy --freq freq.npy --time time.npy --window-idx 340 874 --tail -0.2 3.6\n"
             "  frbop scint FRB_250607_htr_dsI.npy --freq FRB_250607_htr_freq.npy\n"
             "  frbop scatt FRB_250607_htr_dsI.npy --freq FRB_250607_htr_freq.npy\n"

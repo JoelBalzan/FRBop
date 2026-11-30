@@ -1335,10 +1335,10 @@ def main() -> None:
 	parser.add_argument(
 		"--freq",
 		type=float,
-		default=None,
+		required=True,
 		help=(
-			"Observing frequency (MHz) of your tau measurement; "
-			"if given, tau is rescaled to --ref-freq"
+			"Observing frequency (MHz) at which --tau was measured; "
+			"tau is rescaled from it to --ref-freq"
 		),
 	)
 

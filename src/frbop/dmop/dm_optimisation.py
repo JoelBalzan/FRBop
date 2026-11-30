@@ -144,11 +144,6 @@ def parse_args() -> argparse.Namespace:
 	)
 	add_pa_mask(parser)
 	parser.add_argument(
-		"--pa",
-		action="store_true",
-		help="No effect: the PA methods run whenever Q/U are given (kept so old command lines still work)",
-	)
-	parser.add_argument(
 		"--nonshrine-kc-smooth", "--nonshrine-smooth",
 		action="store_true",
 		help="Apply SHRINE-II's kc low-pass smoothing to PA/LI methods",
@@ -705,7 +700,8 @@ def main():
 				dedisp_i = structure_result.get('dedispersed')
 				# Save freq and time arrays for this component
 				freq_out = output_dir / f"{args.label}_{segment_tag}_structure_max_freq.npy"
-				np.save(freq_out, np.asarray(freq_mhz, dtype=float))
+				# All structure-max outputs use the ILEX channel order (high to low frequency), like snop.
+				np.save(freq_out, np.asarray(freq_mhz, dtype=float)[::-1])
 				print(f"  - Saved structure-max freq: {freq_out}")
 				if dedisp_i is not None:
 					n_time_out = dedisp_i.shape[1]
@@ -744,8 +740,8 @@ def main():
 					try:
 						npz_path = write_stokes_npz(
 							output_dir / f"{args.label}_{segment_tag}_structure_max_stokes.npz",
-							np.stack([np.asarray(arr, dtype=float) for arr in parts], axis=0),
-							freq_mhz, time_out, pol_order="IQUV"[: len(parts)],
+							np.stack([np.flip(np.asarray(arr, dtype=float), axis=0) for arr in parts], axis=0),
+							np.asarray(freq_mhz, dtype=float)[::-1], time_out, pol_order="IQUV"[: len(parts)],
 							label=args.label, source="dmop", dm=float(structure_result['dm']),
 						)
 						print(f"  - Saved structure-max Stokes archive: {npz_path}")

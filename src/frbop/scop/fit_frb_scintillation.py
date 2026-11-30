@@ -51,9 +51,9 @@ from frbop.utils.plotting import (set_pub_col, set_pub_style)
 
 def main():
     parser = argparse.ArgumentParser(description="Fit FRB scintillation from dynamic spectrum files")
-    parser.add_argument("ds",   nargs="?", default="FRB_250607_htr_dsI.npy",
+    parser.add_argument("ds",
                         help="Stokes I dynamic spectrum .npy, or a *_stokes.npz archive (then --freq/--time are ignored)")
-    add_axes(parser, freq_default="FRB_250607_htr_freq.npy", time_default="FRB_250607_htr_time.npy")
+    add_axes(parser)
     add_burst_gating(parser, smooth=1, threshold=1.0,
                      threshold_help="Minimum per-channel S/N (model / off-pulse RMS) for a channel to enter the "
                                     "corrected spectrum (default: 1.0)")

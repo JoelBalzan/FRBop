@@ -19,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  # Fit from .npy files with time averaging\n"
             "  frbop rm -i stokes_i.npy -q stokes_q.npy -u stokes_u.npy --time-avg\n\n"
             "  # Time-avg plus auto-generated RM-tau correlation plot (sigma_RM passed automatically, RM supplied via --rm)\n"
-            "  frbop rm -i stokes_i.npy -q stokes_q.npy -u stokes_u.npy --time-avg --rm 81542 --tau 0.5 --tau-err 0.05\n\n"
+            "  frbop rm -i stokes_i.npy -q stokes_q.npy -u stokes_u.npy --time-avg --rm 81542 --tau 0.5 --tau-err 0.05 --tau-freq 1300\n\n"
             "  # RM-tau plot with tau rescaled from 919.5 MHz to 1300 MHz using the scattering index\n"
             "  frbop rm -i stokes_i.npy -q stokes_q.npy -u stokes_u.npy --time-avg --rm 81542 --tau 0.5 --tau-freq 919.5 --scattering-index -4.19 --scattering-index-err 0.16\n\n"
             "  # Fit with custom RM range\n"
@@ -371,9 +371,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tau-freq",
         type=float,
-        default=919.5,
-        help="Observing frequency (MHz) of the tau measurement; if given, tau is "
-             "rescaled to --ref-freq (Feng et al. 2022 convention) for the RM-tau plot",
+        default=None,
+        help="Observing frequency (MHz) at which --tau was measured; tau is rescaled from it to --ref-freq "
+             "(Feng et al. 2022 convention) for the RM-tau plot. Required with --tau, unless --tau-name "
+             "names a known burst that supplies it",
     )
     parser.add_argument(
         "--ref-freq",

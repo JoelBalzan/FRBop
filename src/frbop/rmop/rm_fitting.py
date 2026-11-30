@@ -74,6 +74,8 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     apply_named_defaults(args, parser)
+    if args.tau is not None and args.tau_freq is None and not args.no_rm_tau:
+        parser.error("--tau needs --tau-freq, the frequency [MHz] at which tau was measured")
 
     stokes_axis = 0
     time_axis = 1

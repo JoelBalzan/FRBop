@@ -25,8 +25,8 @@ from frbop.utils.scrunch import rescale_peak_indices, tscrunch_array
 
 def main():
     parser = argparse.ArgumentParser(description="Fit scattering timescale from dynamic spectrum files")
-    parser.add_argument("ds", nargs="?", default="FRB_250607_htr_dsI.npy", help="Dynamic spectrum .npy file (nfreq x ntime), Stokes cube (4 x nfreq x ntime), or *_stokes.npz archive (then --freq/--time are ignored); auto-detected")
-    add_axes(parser, freq_default="FRB_250607_htr_freq.npy", time_default="FRB_250607_htr_time.npy")
+    parser.add_argument("ds", help="Dynamic spectrum .npy file (nfreq x ntime), Stokes cube (4 x nfreq x ntime), or *_stokes.npz archive (then --freq/--time are ignored); auto-detected")
+    add_axes(parser)
     parser.add_argument(
         "--ref-freq",
         type=float,
@@ -64,6 +64,8 @@ def main():
         # Shared single-file archive: Stokes cube plus its own freq [MHz] and time [ms] axes
         ds_raw, freq, time, _ = read_stokes_npz(args.ds)
     else:
+        if args.freq is None or args.time is None:
+            parser.error("--freq and --time are required unless the input is a *_stokes.npz archive")
         ds_raw = np.load(args.ds)
         freq = np.load(args.freq)
         time = np.load(args.time)

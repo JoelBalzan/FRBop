@@ -305,7 +305,7 @@ def main():
         "-o", "--outdir",
         type=str,
         default=os.getcwd(),
-        help="Output directory (default: current working directory)"
+        help="Output directory for the pipeline files (default: current working directory). Unlike the other tools, where -o is a file stem, sn writes many files here"
     )
     parser.add_argument(
         "-p", "--parameters",

@@ -82,8 +82,11 @@ def main():
                           "substitute for knowing your pipeline's PFB "
                           "inversion parameters.")
 
-    parser.add_argument("-o", "--outdir", default=".",
-                        help="Output directory (default: .)")
+    parser.add_argument("-o", "--output", default=None,
+                        help="Output file stem, as in the other frbop tools (default: <outdir>/<label>). "
+                             "An existing directory is treated as --outdir, as -o was before")
+    parser.add_argument("--outdir", default=".",
+                        help="Output directory, used when -o/--output is not given (default: .)")
     parser.add_argument("--label", default="lnop",
                         help="Run label / output prefix (default: lnop)")
     parser.add_argument("--ext", default="png",
@@ -98,8 +101,10 @@ def main():
     args = parser.parse_args()
     set_pub_col(args.pub_col)
     set_pub_style(use_latex=False)
-    os.makedirs(args.outdir, exist_ok=True)
-    output_prefix = os.path.join(args.outdir, args.label)
+    if args.output and os.path.isdir(args.output):
+        args.outdir, args.output = args.output, None
+    output_prefix = args.output or os.path.join(args.outdir, args.label)
+    os.makedirs(os.path.dirname(output_prefix) or ".", exist_ok=True)
 
     cfg = SearchConfig(
         dt=args.dt,

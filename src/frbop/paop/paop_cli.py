@@ -172,6 +172,9 @@ def main() -> None:
         stokes_q = _load(args.stokes_q)
         stokes_u = _load(args.stokes_u)
 
+    if args.pa_fit_post_peak_only and stokes_i is None:
+        parser.error("--pa-fit-post-peak-only needs Stokes I to find the peak: give -i/--stokes-i or a Stokes cube")
+
     data_ndim = stokes_q.ndim
     n_freq, n_time = (stokes_q.shape if data_ndim == 2 else (1, stokes_q.size))
     print(f"\n  Data dimensions: {data_ndim}D  "
