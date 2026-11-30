@@ -98,8 +98,6 @@ def plot_spectrum_powerlaw_fit(
         out = base + '_spectrum_powerlaw' + (ext if ext else '.pdf')
         savefig(out, dpi=600, fig=fig)
         print(f"Saved spectrum power-law plot to {out}")
-    else:
-        plt.show()
     plt.close(fig)
 
 
@@ -211,8 +209,6 @@ def plot_lorentzian_diagnostics(
         out = base + '_lorentzian_diagnostics' + (ext if ext else '.pdf')
         savefig(out, dpi=600, fig=fig)
         print(f"Saved Lorentzian diagnostics plot to {out}")
-    else:
-        plt.show()
     plt.close(fig)
 
 
@@ -388,8 +384,6 @@ def plot_scintillation_band_power_law(
         out = base + '_scint_bw_powerlaw' + (ext if ext else '.pdf')
         savefig(out, dpi=600, fig=fig)
         print(f"Saved scintillation bandwidth power-law plot to {out}")
-    else:
-        plt.show()
     plt.close(fig)
 
 
@@ -858,8 +852,6 @@ def plot_cn2_profile(s, cn2, ldeg, bdeg, lg_peak, lg_eff_kpc, output=None):
         out = base + "_Cn2" + (ext if ext else ".pdf")
         savefig(out, dpi=600, fig=fig)
         print(f"Saved Cn2 profile plot to {out}")
-    else:
-        plt.show()
     plt.close(fig)
 
 
@@ -924,8 +916,6 @@ def plot_acf_fit(
     if output:
         savefig(output, dpi=600, fig=fig)
         print(f"\nSaved spectrum+ACF plot to {output}")
-    else:
-        plt.show()
     plt.close(fig)
 
 
@@ -1172,8 +1162,8 @@ def plot_modulation_index(t_mod, t_profile, mod_index, mod_err, i_profile,
     ax_m = fig.add_subplot(gs[0, 0])
     if np.any(good):
         ax_m.errorbar(t_mod[good], mod_index[good], yerr=mod_err[good],
-                      fmt='o', color=IBM_PALETTE[2],
-                      markersize=2, capsize=2, capthick=0.5, linewidth=0.5)
+                      fmt='o', color=IBM_PALETTE[2], ecolor=IBM_PALETTE[2],
+                      markersize=2, capsize=0, linewidth=0.5)
 
         peak_idx = np.argmax(mod_index[good])
         m_peak = mod_index[good][peak_idx]
@@ -1258,8 +1248,6 @@ def plot_modulation_index(t_mod, t_profile, mod_index, mod_err, i_profile,
         out = base + '_modulation' + (ext if ext else '.pdf')
         savefig(out, dpi=600, fig=fig)
         print(f"Modulation index plot saved to {out}")
-    else:
-        plt.show()
     plt.close(fig)
 
 
@@ -1395,18 +1383,24 @@ def plot_pa_joint_fit(res, fig_width, output, n_example=4):
     idx = np.where(w)[0]
     pick = idx[np.linspace(0, len(idx) - 1, min(n_example, len(idx))).astype(int)]
     xx = np.linspace(0.0, l2.max() * 1.05, 50)
-    shades = plt.cm.Greys(np.linspace(0.4, 1.0, len(pick)))
+    # teal shades for the example times (not in the IBM palette used for the subbands); psi0 in the same teal,
+    # RM in the IBM yellow used for RM elsewhere
+    col_psi, col_psi_fit = "#1b9e77", "#0e6b50"
+    col_rm, col_rm_fit = IBM_PALETTE[-1], "#b07800"
+    shades = plt.cm.BuGn(np.linspace(0.45, 1.0, len(pick)))
     for g, i in zip(shades, pick):
         axa.errorbar(l2, pa[i], epa[i], fmt="o", ms=2.5, color=g, capsize=0, linewidth=0.8)
         axa.plot(xx, res["psi0_deg"][i] + np.degrees(res["rm"][i] * xx), color=g, linewidth=0.8,
-                 label=f"{t[i]:+.1f} ms")
+                 label=f"{t[i]:+.1f}")
     axa.set_xlabel(r"$\lambda^2$ [m$^2$]"); axa.set_ylabel("PA [deg.]")
-    axa.legend(loc="upper left", bbox_to_anchor=(0.0, 0.88), fontsize=8)
+    axa.legend(loc="upper left", bbox_to_anchor=(0.025, 0.85), fontsize=7, title=r"$t$ [ms]", title_fontsize=7,
+               handlelength=1.0, handletextpad=0.3, borderpad=0.3, labelspacing=0.2, borderaxespad=0.3)
 
     # (b) subband slopes against lambda^2
     sl, esl = np.asarray(res["slopes_deg_per_ms"]), np.asarray(res["slopes_err_deg_per_ms"])
     for j in range(len(sl)):
-        axb.errorbar(l2[j], sl[j], esl[j], fmt="o", ms=3, color=cols[j], capsize=0)
+        axb.errorbar(l2[j], sl[j], esl[j], fmt="o", ms=3, color=cols[j], capsize=0,
+                     label=f"{res['freq'][j]:.1f}")
     bb = _wline(l2, sl, esl)
     axb.plot(xx, bb[0] + bb[1] * xx, color="k", linewidth=0.8)
     axb.set_xlabel(r"$\lambda^2$ [m$^2$]"); axb.set_ylabel(r"$d$PA$_k/dt$ [deg. ms$^{-1}$]")
@@ -1419,20 +1413,22 @@ def plot_pa_joint_fit(res, fig_width, output, n_example=4):
         bj = _wline(t[w], y[w], e[w])
         ax0.plot(t[w], bj[0] + bj[1] * t[w], color=cols[j], linewidth=1.2)
     # (d), (e) psi0(t) and RM(t) with straight-line fits over the window
-    for ax, y, e in ((ax1, res["psi0_deg"], res["psi0_err_deg"]), (ax2, res["rm"], res["rm_err"])):
-        ax.errorbar(t, y, e, fmt="o", ms=2.5, color="k", capsize=0, linewidth=0.7)
+    for ax, y, e, cp, cf in ((ax1, res["psi0_deg"], res["psi0_err_deg"], col_psi, col_psi_fit),
+                             (ax2, res["rm"], res["rm_err"], col_rm, col_rm_fit)):
+        ax.errorbar(t, y, e, fmt="o", ms=2.5, color=cp, ecolor=cp, capsize=0, linewidth=0.7)
         bk = _wline(t[w], y[w], e[w])
-        ax.plot(t[w], bk[0] + bk[1] * t[w], color="0.45", linewidth=1.4, zorder=0)
+        ax.plot(t[w], bk[0] + bk[1] * t[w], color=cf, linewidth=1.2, zorder=0)
     for ax in (ax0, ax1, ax2):
         ax.axvspan(res["tail_start"], res["tail_end"], color="0.5", alpha=0.08, lw=0)
     for ax in (axa, axb, ax0, ax1, ax2):
         ax.grid(True, alpha=0.3)
     for ax, lab in zip((axa, axb, ax0, ax1, ax2), "abcde"):
-        y0, va = (0.05, "bottom") if lab == "b" else (0.95, "top")
-        ax.text(0.03, y0, f"({lab})", transform=ax.transAxes, ha="left", va=va, fontsize=10, weight="bold")
+        x0, ha = (0.97, "right") if lab == "b" else (0.03, "left")
+        ax.text(x0, 0.95, f"({lab})", transform=ax.transAxes, ha=ha, va="top", fontsize=10, weight="bold")
     ax0.set_ylabel("PA [deg.]"); ax1.set_ylabel(r"$\psi_0$ [deg.]")
     ax2.set_ylabel(r"RM [rad m$^{-2}$]"); ax2.set_xlabel("Time [ms]")
-    ax0.legend(loc="lower left", ncol=2, fontsize=8)
+    axb.legend(loc="lower left", ncol=1, fontsize=7, title=r"$\nu$ [MHz]", title_fontsize=7,
+               handlelength=1.0, handletextpad=0.3, borderpad=0.3, labelspacing=0.2, borderaxespad=0.3, bbox_to_anchor=(0.025, 0.025))
     for ax in (ax0, ax1):
         ax.tick_params(labelbottom=False)
     if output:

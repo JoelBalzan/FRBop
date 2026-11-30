@@ -20,6 +20,7 @@ from .constants import set_pub_col
 from .data_io import find_onpulse_window, load_stokes_data, select_peaks_manual
 from .diagnostics import time_series_sigma_rm_diagnostic
 from .fitter import RMFitter, debiased_linear_from_qu, fit_rm_time_series
+from .poincare_tilt import plot_poincare_tilt, poincare_tilt_test, print_tilt_summary
 from .plotting import (plot_burns_law_fits, plot_poincare_projections,
                        plot_poincare_projections_frequency,
                        plot_poincare_sphere, plot_poincare_sphere_frequency,
@@ -248,7 +249,7 @@ def main() -> None:
         default=None,
         help=(
             "Explicit latitude crop band [deg] for the projection panel "
-            "(overrides --pcrop auto-fit). "
+            "(overrides --pcrop auto-fit); also sets the latitude range of the --poincare-tilt plot. "
         ),
     )
     parser.add_argument(
@@ -290,6 +291,33 @@ def main() -> None:
             "Point-index segment pairs for circle fitting: s1 e1 s2 e2 ... "
             "(indices refer to plotted Poincare points after masking/binning)."
         ),
+    )
+    parser.add_argument(
+        "--poincare-tilt",
+        nargs="?",
+        type=int,
+        const=50,
+        default=None,
+        metavar="NBINS",
+        help=(
+            "Time-average mode: Poincare small-circle tilt test (rotation axis at the V pole vs a tilted "
+            "axis, e.g. GFR). Bins the good channels into NBINS (default 50; --exclude-edge-bins dropped at "
+            "each end) after derotating each channel, rotates each bin back at its mean lambda^2, and fits "
+            "latitude(longitude). Writes <output>_poincare_tilt.<ext> and a JSON summary."
+        ),
+    )
+    parser.add_argument(
+        "--poincare-tilt-rm",
+        type=float,
+        default=None,
+        help="RM [rad/m^2] used for the channel derotation in --poincare-tilt (default: the RM fitted in this run).",
+    )
+    parser.add_argument(
+        "--poincare-tilt-rm-applied",
+        type=float,
+        default=0.0,
+        help=("RM [rad/m^2] already removed from the input cube, added back when rotating the bins "
+              "(e.g. -428.2 for a cube derotated at that RM; default 0)."),
     )
     parser.add_argument(
         "--poincare-freq-bands", "--poincare-freq",
@@ -378,15 +406,17 @@ def main() -> None:
              "over K interleaved subsets of each time bin (default: 0 = off)",
     )
     parser.add_argument(
-        "--rm-err-type", dest="rm_err_type", choices=("theoretical", "observed"), default="theoretical",
-        help="Time-series mode: per-bin RM uncertainty from RM-Tools, 'theoretical' "
-             "(FWHM/(2 S/N) from the off-pulse noise; default) or 'observed' "
-             "(RM-CLEAN estimate from the cleaned FDF)")
-    parser.add_argument(
         "--time-bins",
         type=int,
         default=None,
         help="Number of time bins to fit in time-series mode (default: no binning)",
+    )
+    parser.add_argument(
+        "--rm-fit-start",
+        type=float,
+        default=None,
+        help="Time-series plot: overlay the weighted straight-line dRM/dt fit to the binned RMs with "
+             "t > this time in ms (as frbop rm-evol --fit-start; default: no fit)",
     )
     parser.add_argument(
         "-pscr", "--pa-scrunch",
@@ -798,6 +828,7 @@ def main() -> None:
             print("\nSelected component fractions: no on-pulse regions available")
 
         stokes_i_2d = stokes_i.copy() if stokes_i.ndim == 2 else None
+        tilt_chan = None  # channel-level time-averaged spectra for --poincare-tilt
 
         if args.time_avg:
             print("  Averaging over time axis...")
@@ -855,6 +886,12 @@ def main() -> None:
             sigma_u_chan = sigma_u_chan / noise_scale_timeavg
             if sigma_v_chan is not None:
                 sigma_v_chan = sigma_v_chan / noise_scale_timeavg
+
+            if args.poincare_tilt is not None and stokes_v is not None and sigma_v_chan is not None:
+                tilt_chan = dict(freq_hz=np.array(freq_hz, float), stokes_i=np.array(stokes_i, float),
+                                 stokes_q=np.array(stokes_q, float), stokes_u=np.array(stokes_u, float),
+                                 stokes_v=np.array(stokes_v, float), sigma_q=np.array(sigma_q_chan, float),
+                                 sigma_u=np.array(sigma_u_chan, float), sigma_v=np.array(sigma_v_chan, float))
 
             n_freq = len(freq_hz)
             if args.freq_bins is None or args.freq_bins <= 0 or args.freq_bins >= n_freq:
@@ -1211,6 +1248,32 @@ def main() -> None:
                 fitter,
                 f"{args.output}_frac_correlation.{args.ext}",
             )
+
+            if args.poincare_tilt is not None:
+                if tilt_chan is None:
+                    print("  --poincare-tilt needs Stokes V and its off-pulse noise; skipping.")
+                else:
+                    if args.poincare_tilt_rm is not None:
+                        rm_tilt = float(args.poincare_tilt_rm)
+                    else:
+                        rm_tilt = float(result.get("rm_clean_peak", result.get("rm_peak", result.get(
+                            "rm", result.get("median", np.nan))))) if isinstance(result, dict) else np.nan
+                    if not np.isfinite(rm_tilt):
+                        print("  --poincare-tilt: no fitted RM available; pass --poincare-tilt-rm. Skipping.")
+                    else:
+                        if args.poincare_tilt_rm_applied != 0 and abs(rm_tilt) > 0.25 * abs(args.poincare_tilt_rm_applied):
+                            print(f"  WARNING (--poincare-tilt): the fitted RM ({rm_tilt:.1f}) is large, so the cube looks "
+                                  f"un-derotated, but --poincare-tilt-rm-applied={args.poincare_tilt_rm_applied:g} adds "
+                                  f"rotation back; the bins will be rotated by {rm_tilt + args.poincare_tilt_rm_applied:.1f}. "
+                                  "Drop --poincare-tilt-rm-applied for an un-derotated cube.")
+                        tilt_res = poincare_tilt_test(
+                            **tilt_chan, rm=rm_tilt, n_bins=args.poincare_tilt,
+                            exclude_edge_bins=args.exclude_edge_bins,
+                            rm_applied=args.poincare_tilt_rm_applied)
+                        if tilt_res is not None:
+                            print_tilt_summary(tilt_res)
+                            plot_poincare_tilt(tilt_res, f"{args.output}_poincare_tilt.{args.ext}",
+                                               lat_lim=tuple(args.pcrop_lat) if args.pcrop_lat is not None else None)
 
             if args.poincare:
                 freq_band_ranges: Optional[List[Tuple[int, int]]] = None
@@ -1646,7 +1709,6 @@ def main() -> None:
                 noise_fraction=args.offpulse,
                 offpulse_std=off_std,
                 jackknife_k=args.jackknife,
-                rm_err_type=args.rm_err_type,
             )
 
             l_weights_region = None
@@ -1778,6 +1840,7 @@ def main() -> None:
                 peak_mask_bounds=onpulse_regions,
                 show_full_time=args.full_time,
                 show_legends=args.legends,
+                rm_fit_start_ms=args.rm_fit_start,
             )
 
             if args.derotate_plot:

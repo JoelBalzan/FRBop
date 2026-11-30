@@ -2387,10 +2387,14 @@ def plot_rm_time_series(time_array: np.ndarray,
 						full_time_series: Optional[np.ndarray] = None,
 						peak_mask_bounds: Optional[List[Tuple[int, int]]] = None,
 						show_full_time: bool = True,
-						show_legends: bool = True
+						show_legends: bool = True,
+						rm_fit_start_ms: Optional[float] = None,
 						):
 	"""
 	Plot RM as a function of time.
+
+	rm_fit_start_ms : if set, overlay the weighted straight-line fit to the binned RMs with
+		t > rm_fit_start_ms (ms), i.e. dRM/dt as computed by ``frbop rm-evol --fit-start``.
 	"""
 	from .data_io import find_peak_regions  # local import to avoid circular
 
@@ -2607,10 +2611,10 @@ def plot_rm_time_series(time_array: np.ndarray,
 					& (counts >= MIN_BIN_POINTS)
 				)
 				if np.any(bin_ok):
-					ax_pa.errorbar(bc[bin_ok], pa_b[bin_ok], yerr=pa_be[bin_ok], fmt='o', color=IBM_PALETTE[3], ecolor='gray',
-								   markersize=3, capsize=2, label='PA', zorder=2)
-					ax_pa.errorbar(bc[bin_ok], ea_b[bin_ok], yerr=ea_be[bin_ok], fmt='s', color=IBM_PALETTE[0], ecolor='gray',
-								   markersize=3, capsize=2, label='EA', zorder=1)
+					ax_pa.errorbar(bc[bin_ok], pa_b[bin_ok], yerr=pa_be[bin_ok], fmt='o', color=IBM_PALETTE[3], ecolor=IBM_PALETTE[3],
+								   markersize=3, capsize=0, label='PA', zorder=2)
+					ax_pa.errorbar(bc[bin_ok], ea_b[bin_ok], yerr=ea_be[bin_ok], fmt='s', color=IBM_PALETTE[0], ecolor=IBM_PALETTE[0],
+								   markersize=3, capsize=0, label='EA', zorder=1)
 
 			else:
 				def scatter_runs(x, y, axis, **kwargs):
@@ -2626,9 +2630,9 @@ def plot_rm_time_series(time_array: np.ndarray,
 				scatter_runs(times_ms[mask_pa], ea_deg[mask_pa], ax_pa, color=IBM_PALETTE[0], s=8, marker='s', label='EA', zorder=3)
 				if np.any(mask_pa):
 					ax_pa.errorbar(times_ms[mask_pa], pa_deg[mask_pa], yerr=pa_sigma_deg[mask_pa],
-								   fmt='none', ecolor='gray', alpha=0.6, capsize=2, zorder=2)
+								   fmt='none', ecolor=IBM_PALETTE[3], alpha=0.6, capsize=0, zorder=2)
 					ax_pa.errorbar(times_ms[mask_pa], ea_deg[mask_pa], yerr=ea_sigma_deg[mask_pa],
-								   fmt='none', ecolor='gray', alpha=0.6, capsize=2, zorder=1)
+								   fmt='none', ecolor=IBM_PALETTE[0], alpha=0.6, capsize=0, zorder=1)
 
 		ax_pa.set_ylabel('Angle [deg.]', fontsize=style['label'])
 		if n_peaks > 1:
@@ -2658,7 +2662,7 @@ def plot_rm_time_series(time_array: np.ndarray,
 				xerr_half = (full_time[np.maximum(be - 1, 0)] - full_time[bs]) / 2 * 1e3
 			ax_top_twin.errorbar(tms, rm_peak, yerr=rm_err_peak, xerr=xerr_half,
 								 fmt='o', color=IBM_PALETTE[-1], markersize=5,
-								 capsize=2, alpha=1,
+								 capsize=0, alpha=1,
 								 markeredgecolor='white', markeredgewidth=1,
 								 label='RM')
 		else:
@@ -2666,6 +2670,20 @@ def plot_rm_time_series(time_array: np.ndarray,
 			'o', color=IBM_PALETTE[-1], markersize=5, 
 			markeredgecolor='white', markeredgewidth=1,
 			label='RM')
+
+		if rm_fit_start_ms is not None and rm_err_peak is not None:
+			_sel = (tms > rm_fit_start_ms) & np.isfinite(rm_peak) & np.isfinite(rm_err_peak) & (rm_err_peak > 0)
+			if _sel.sum() >= 3:
+				_w = 1.0 / rm_err_peak[_sel] ** 2
+				_A = np.vstack([np.ones(_sel.sum()), tms[_sel]]).T
+				_cov = np.linalg.inv(_A.T @ (_A * _w[:, None]))
+				_b = _cov @ (_A.T @ (_w * rm_peak[_sel]))
+				_chi2 = float(np.sum(_w * (rm_peak[_sel] - _A @ _b) ** 2))
+				_x = np.array([tms[_sel].min(), tms[_sel].max()])
+				ax_top_twin.plot(_x, _b[0] + _b[1] * _x, color='k', linewidth=1.0, zorder=4,
+								 label=rf'$d{{\rm RM}}/dt={_b[1]:.2f}\pm{np.sqrt(_cov[1, 1]):.2f}$')
+				print(f"  dRM/dt (t > {rm_fit_start_ms} ms) = {_b[1]:+.3f} ± {np.sqrt(_cov[1, 1]):.3f} rad m^-2 ms^-1 "
+					  f"(chi2 = {_chi2:.1f} for {int(_sel.sum()) - 2} dof)")
 
 		rm_valid = rm_peak[np.isfinite(rm_peak)]
 		if len(rm_valid) > 0:
@@ -2757,7 +2775,7 @@ def plot_rm_time_series(time_array: np.ndarray,
 					if be > bs:
 						binned_xerr[bin_idx] = (full_time[be - 1] - full_time[bs]) / 2 * 1e3
 			ax_top_twin.errorbar(np.array(binned_time) * 1e3, binned_rm, yerr=binned_rm_err, xerr=binned_xerr,
-								 fmt='o', color='red', ecolor='gray', markersize=5, capsize=3,
+								 fmt='o', color='red', ecolor='red', markersize=5, capsize=0,
 								 label=f'Binned RM ({n_bins_actual} bins)')
 			ax_top_twin.set_ylabel(r'RM [rad m$^{{-2}}$]', fontsize=style['label'], color='red')
 			ax_top_twin.tick_params(axis='y', labelcolor='red', labelsize=style['tick'])
@@ -2879,13 +2897,13 @@ def plot_rm_time_series(time_array: np.ndarray,
 					vf_err = _bin_frac_err(bt, v_full_masked) if v_full_masked is not None else None
 					ax3.plot(bt[bin_mask], lf_bin[bin_mask], 'r--', linewidth=style['line'], zorder=1)
 					ax3.errorbar(bt[bin_mask], lf_bin[bin_mask], yerr=lf_err[bin_mask], fmt='o', label=r'$\Pi_L$',
-								 color='r', ecolor='gray', markersize=2, capsize=2, linestyle='none', zorder=10)
+								 color='r', ecolor='r', markersize=2, capsize=0, linestyle='none', zorder=10)
 					ax3.scatter(bt[bin_mask], lf_bin[bin_mask], 10, 'r', label=None, zorder=20)
 					if 'V_frac_bin' in rm_results and vf_bin.size:
 						ax3.plot(bt[bin_mask], vf_bin[bin_mask], 'b--', linewidth=style['line'], zorder=1)
 						if vf_err is not None:
 							ax3.errorbar(bt[bin_mask], vf_bin[bin_mask], yerr=vf_err[bin_mask], fmt='o', label=r'$\Pi_V$',
-										 color='b', ecolor='gray', markersize=2, capsize=2, linestyle='none', zorder=10)
+										 color='b', ecolor='b', markersize=2, capsize=0, linestyle='none', zorder=10)
 						ax3.scatter(bt[bin_mask], vf_bin[bin_mask], 10, 'b', label=None, zorder=20)
 
 			def _finite_minmax(arrs: List[np.ndarray]) -> Optional[Tuple[float, float]]:
@@ -3869,12 +3887,12 @@ def plot_burns_law_fits(fitter: RMFitter,
 
 	# Main panel: Pi_L and Pi_V against frequency with the preferred model; lower panel:
 	# Pi_L residuals from that model. Top axis gives lambda^2 (Burn's law is a function of lambda^4).
-	col_l, col_v = IBM_PALETTE[2], IBM_PALETTE[0]
+	col_l, col_v = "red", "blue"
 	fig = plt.figure(figsize=pub_figsize(height_ratio=0.9))
 	gs = GridSpec(2, 1, figure=fig, height_ratios=[3, 1], hspace=0)
 	ax = fig.add_subplot(gs[0])
 	ax_res = fig.add_subplot(gs[1], sharex=ax)
-	ebkw = dict(fmt='o', markersize=2.5, elinewidth=0.6, capsize=0, alpha=0.9, zorder=5)
+	ebkw = dict(fmt='o', markersize=2.5, elinewidth=0.6, capsize=0, alpha=0.5, zorder=5)
 
 	y_best = None
 	if burn_popt is not None and best_linear_model == 'P_Burn':

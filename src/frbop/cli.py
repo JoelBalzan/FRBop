@@ -9,8 +9,10 @@ COMMANDS = {
     "pa": ("PA / RVM fitting", "frbop.paop.paop_cli"),
     "rm": ("RM fitting", "frbop.rmop.rm_fitting"),
     "rm-tau": ("RM-tau correlation", "frbop.rmop.rm_tau_correlation"),
+    "rm-evol": ("Time-resolved RM / PA evolution tests", "frbop.rmop.rm_evolution"),
     "scint": ("Scintillation fit", "frbop.scop.fit_frb_scintillation"),
     "scatt": ("Scattering timescale fit", "frbop.scop.fit_scattering_timescale"),
+    "scatt-joint": ("Joint multi-component scattering fit", "frbop.scop.joint_scattering"),
     "sn": ("S/N optimization", "frbop.snop.snop_cli"),
 }
 
@@ -49,8 +51,10 @@ def _build_parser() -> argparse.ArgumentParser:
             "  frbop pa -q Q.npy -u U.npy --time time.npy --period-ms 1.6\n"
             "  frbop rm -i I.npy -q Q.npy -u U.npy --freq freq.npy\n"
             "  frbop rm-tau --sigma-rm 30 --sigma-rm-err 2 --rm 400 --tau 0.5\n"
+            "  frbop rm-evol ds.npy --freq freq.npy --time time.npy --window-idx 340 874 --tail -0.2 3.6\n"
             "  frbop scint FRB_250607_htr_dsI.npy --freq FRB_250607_htr_freq.npy\n"
             "  frbop scatt FRB_250607_htr_dsI.npy --freq FRB_250607_htr_freq.npy\n"
+            "  frbop scatt-joint ds.npy --freq freq.npy --time time.npy --comp -3 0.3 -4.5 -1.8 1.5 ... [--compare-screens]\n"
             "  frbop sn -x xpol.npy -y ypol.npy -p parameters.txt\n"
             "  frbop ln Vx.npy Vy.npy --dt 1.25e-9 --frame 2.56e-6"
         ),
