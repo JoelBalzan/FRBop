@@ -49,77 +49,8 @@ from frbop.utils.plotting import (set_pub_col, set_pub_style)
 # Main
 # ---------------------------------------------------------------------------
 
-def main():
-    parser = argparse.ArgumentParser(description="Fit FRB scintillation from dynamic spectrum files")
-    parser.add_argument("ds",
-                        help="Stokes I dynamic spectrum .npy, or a *_stokes.npz archive (then --freq/--time are ignored)")
-    add_axes(parser)
-    add_burst_gating(parser, smooth=1, threshold=1.0,
-                     threshold_help="Minimum per-channel S/N (model / off-pulse RMS) for a channel to enter the "
-                                    "corrected spectrum (default: 1.0)")
-    add_peak_selection(parser)
-    parser.add_argument("--manual-peak-fwhm", action="store_true",
-                        help="Click a peak once and gate the burst using its FWHM.")
-    parser.add_argument("--auto-peak-fwhm",   action="store_true",
-                        help="Use the argmax peak and gate the burst using its FWHM.")
-    add_band_split(parser)
-    parser.add_argument("--manual-freq-bands", "--manual-freq", "--manual-freqs",  action="store_true")
-    parser.add_argument("--freq-band-indices", "--freq-indices", nargs='*', type=int, default=None)
-    parser.add_argument("--freq-band-mhz",    nargs='*', type=float, default=None,
-                        help="Specify frequency bands by MHz pairs (e.g. 1300 1350 1350 1400). "
-                             "Pairs are (low_mhz, high_mhz) for each band.")
-    add_offpulse_fraction(parser)
-    parser.add_argument("--fmin",   type=float, default=None,
-                        help="Lower frequency bound [MHz] for channels used in the Lorentzian ACF fit.")
-    parser.add_argument("--fmax",   type=float, default=None,
-                        help="Upper frequency bound [MHz] for channels used in the Lorentzian ACF fit.")
-    parser.add_argument("--fit-max-lag",       type=float, default=8.0)
-    parser.add_argument("--lag-zoom",          type=float, default=None,
-                        help="Zoom factor for ACF lag axis in diagnostic plots.")
-    parser.add_argument("--mod-plot", action="store_true",
-                        help="Generate time-resolved modulation index plot.")
-    parser.add_argument("--mod-sigma", type=float, default=3.0,
-                        help="I significance threshold (sigma) for modulation index (default: 3.0).")
-    parser.add_argument("--mod-nbins", type=int, default=None,
-                        help="Number of time bins for binned modulation index (default: per-sample).")
-    parser.add_argument("--mod-max-err", type=float, default=0.1,
-                        help="Drop time bins whose modulation-index error is >= this, or whose m >= 1 "
-                             "(failed low-S/N fits; default 0.1). The per-bin ACF fit uses --fit-max-lag.")
-    parser.add_argument("--dnu-mhz",           type=float, nargs='+', default=None,
-                        help="Provide one or more Δν_d values in MHz (skips Lorentzian fitting). "
-                             "E.g. --dnu-mhz 0.68 3.2 for two components.")
-    parser.add_argument("--dnu-ref-freq-mhz",  type=float, default=None)
-    parser.add_argument("--bline", action="store_true", 
-                            help="Baseline correct dynamic spectrum.")
-    parser.add_argument("--raw-acf", action="store_true",
-                        help="Use raw ACF instead of corrected spectrum ACF for Lorentzian fitting.")
-    add_output(parser, default="fit_scint", ext="pdf", pub_col=2, no_plot=False,
-               help="Output file stem for the figures; an extension here overrides --ext (default: fit_scint)")
-    parser.add_argument("--time-acf-model",    choices=["exp", "gauss"], default="exp")
-    parser.add_argument("--fit-max-tau",       type=float, default=100.0)
-    parser.add_argument("--tau-ms",            type=float, default=None)
-    parser.add_argument("--redshift",          type=float, default=None)
-    parser.add_argument("--ds-kpc",            type=float, default=None)
-    parser.add_argument("--center-freq-mhz",   type=float, default=None)
-    parser.add_argument("--mg",                type=float, default=None)
-    parser.add_argument("--lg-kpc",            type=float, default=None)
-    parser.add_argument("--estimate-lg-ne2025", "--lg-ne2025", action="store_true")
-    parser.add_argument("--gl-deg",            type=float, default=None)
-    parser.add_argument("--gb-deg",            type=float, default=None)
-    parser.add_argument("--ra-hms",            type=str,   default=None)
-    parser.add_argument("--dec-dms",           type=str,   default=None)
-    parser.add_argument("--lg-max-dist-kpc",   type=float, default=50.0)
-    parser.add_argument("--scatt-ref-freq-mhz", "--scatt-freq", type=float, default=None,
-                        help="Frequency [MHz] at which to predict τ_scatt, Δν_d, and t_scint "
-                             "from the NE2025 Galactic screen (requires --estimate-lg-ne2025). "
-                             "Defaults to the observing centre frequency if not supplied.")
-    parser.add_argument("--iss-velocity-km-s",  type=float, default=100.0,
-                        help="Assumed ISS transverse velocity in km/s for scintillation "
-                             "timescale prediction (default: 100 km/s).")
-    args = parser.parse_args()
-    args.output = with_ext(args.output, args.ext)
-    set_pub_col(args.pub_col)
-    set_pub_style(use_latex=False)
+def _load_and_gate(args):
+    """Load the dynamic spectrum, take the off-pulse baseline and gate the burst."""
 
     # ------------------------------------------------------------------
     # Load data
@@ -218,7 +149,11 @@ def main():
 
     burst_ds  = ds[:, onpulse_mask]       # already baseline-subtracted
     off_pulse  = ds[:, :n_offpulse]       # re-slice for noise estimation downstream
+    return freq, time, nfreq, df, nu_center_mhz, off_pulse, onpulse_mask, burst_ds
 
+
+def _fit_profile_and_modulation(args, burst_ds, freq, nfreq, off_pulse, onpulse_mask, time):
+    """ACF channel mask, optional time-resolved modulation index, and the scattered-Gaussian fit to the pulse profile."""
     # ------------------------------------------------------------------
     # Pulse-profile scattering fit
     # ------------------------------------------------------------------
@@ -273,8 +208,11 @@ def main():
                 pass
         except Exception as e:
             print(f"Pulse-profile τ_scatt fit failed: {e}")
+    return freq_mask, mi, pulse_profile, t_burst, t_scatt_fit_ms, t_scatt_fit_err_ms
 
-    # ------------------------------------------------------------------
+
+def _prepare_spectrum(args, burst_ds, df, freq, freq_mask, off_pulse):
+    """Burst spectrum, its power-law correction and the slices used for the ACF fit."""
     # Spectrum + frequency masking
     # ------------------------------------------------------------------
     off_pulse_rms = np.nanstd(off_pulse, axis=1) if off_pulse.size > 0 else None
@@ -285,7 +223,10 @@ def main():
         print("Using raw spectrum for ACF fitting (no power-law correction).")
         corrected_spectrum = raw_spectrum
     else:
-        print(f"Power-law spectral index used for correction: {spec_index_used:.3f} +/- {spec_index_err:.3f}" if np.isfinite(spec_index_used) else "Power-law spectral index used for correction: None")
+        print(
+            f"Power-law spectral index used for correction: {spec_index_used:.3f} +/- {spec_index_err:.3f}" if
+            np.isfinite(spec_index_used) else "Power-law spectral index used for correction: None"
+        )
 
     # Frequency mask for ACF fitting (defined before the modulation-index block)
     freq_acf     = freq[freq_mask]
@@ -305,8 +246,14 @@ def main():
 
     print(f"ACF frequency range: {float(freq_acf[0]):.3f}–{float(freq_acf[-1]):.3f} MHz "
           f"({freq_acf.size} channels)")
+    return (raw_spectrum, corrected_spectrum, mean_model, spec_index_used, off_pulse_rms, spectrum_acf,
+            df_acf, off_pulse_rms_acf, raw_spectrum_acf, raw_mean_acf)
 
-    # ------------------------------------------------------------------
+
+def _band_scintillation(
+    args, corrected_spectrum, freq, nu_center_mhz, off_pulse, off_pulse_rms, raw_spectrum
+):
+    """Optional Lorentzian fits per frequency band and the Delta nu_d(nu) power law."""
     # Frequency-band scintillation (optional)
     # ------------------------------------------------------------------
     band_scintillation_results: list[dict] = []
@@ -331,11 +278,15 @@ def main():
         if freq_reversed:
             band_snr_weights = band_snr_weights[::-1]
     elif args.freq_bands_snr is not None:
-        print("Equal-SNR banding requested but off-pulse RMS is unavailable; falling back to equal-width bands.")
+        print(
+            "Equal-SNR banding requested but off-pulse RMS is unavailable; falling back to equal-width bands."
+        )
 
     if args.freq_bands_snr is not None:
         if args.freq_bands_snr <= 0:
-            print(f"Skipping frequency-band analysis: --freq-bands-snr must be > 0 (got {args.freq_bands_snr})")
+            print(
+                f"Skipping frequency-band analysis: --freq-bands-snr must be > 0 (got {args.freq_bands_snr})"
+            )
         else:
             band_regions = split_frequency_bands_equal_snr(
                 band_freq,
@@ -377,7 +328,9 @@ def main():
             band_freq, band_spectrum, band_regions, fit_max_lag_mhz=args.fit_max_lag,
             off_pulse=band_off_pulse, raw_spectrum=raw_spectrum)
     elif args.manual_freq_bands:
-        band_regions = select_frequency_bands_manual(band_freq, band_spectrum, dspec=raw_spectrum if raw_spectrum.ndim == 2 else None)
+        band_regions = select_frequency_bands_manual(
+            band_freq, band_spectrum, dspec=raw_spectrum if raw_spectrum.ndim == 2 else None
+        )
         print(f"Frequency-band gating: manual {len(band_regions)} bands")
         for i, (start, stop) in enumerate(band_regions, start=1):
             print(f"  Band {i}: indices [{start}, {stop}) = {band_freq[start]:.3f}–{band_freq[stop - 1]:.3f} MHz")
@@ -401,7 +354,11 @@ def main():
                   "power-law fit needs at least two bands.")
     elif args.freq_band_indices is not None or args.manual_freq_bands:
         print("Frequency-band selection produced no valid scintillation measurements.")
+    return band_scintillation_results, band_powerlaw_fit
 
+
+def _fit_acf(args, spectrum_acf, df_acf, off_pulse_rms_acf, raw_spectrum_acf, raw_mean_acf):
+    """Spectral ACF and the 1/2/3-component Lorentzian fits with model selection (or the --dnu-mhz values)."""
     spectrum = spectrum_acf.copy()
     n_finite_spec = int(np.count_nonzero(np.isfinite(spectrum)))
     if n_finite_spec < 4:
@@ -480,6 +437,10 @@ def main():
         dnu_err_noise   = float(dnu_fit / np.sqrt(2.0 * n_eff_effective))
         snr_per_scintle = float(snr_chan / np.sqrt(max(n_eff, 1.0)))
         return dnu_err_noise, n_eff, snr_per_scintle
+
+    # Model-selection outputs; set on the fitting path only (the --dnu-mhz path skips the fits)
+    validations, valid_physical, best_name, selection_note = {}, [], None, ""
+    dnu_err, component_noise_errs = np.nan, []
 
     if user_dnu_components is not None:
         # user-supplied: skip Lorentzian fitting entirely
@@ -719,30 +680,27 @@ def main():
                         off_pulse_rms_acf, raw_spectrum_acf,
                     )
                     dnu_err_cov = _pcov_dnu_err(best_n_comp, i, best_result["pcov"])
-                    dnu_err = dnu_err_cov
-                    #if np.isfinite(dnu_err_noise) and dnu_err_noise > 0 and n_eff_c >= 1.0:
-                    #    dnu_err = dnu_err_noise
-                    #else:
-                    #    dnu_err = dnu_err_cov
                     component_noise_errs.append(
-                        dict(dnu_err=dnu_err, dnu_err_noise=dnu_err_noise,
+                        dict(dnu_err=dnu_err_cov, dnu_err_noise=dnu_err_noise,
                              dnu_err_cov=dnu_err_cov, n_eff=n_eff_c, snr_per_scintle=snr_c)
                     )
+                # the quoted error belongs to the primary (highest-weight) component, like delta_nu_d
+                dnu_err = component_noise_errs[components.index(primary_comp)]["dnu_err"]
             else:
                 delta_nu_d           = None
                 dnu_err              = np.nan
                 component_noise_errs = []
+    return (spectrum, lags_plot_sym, acf_plot_sym, lags_lorentz_fit, acf_lorentz_fit, user_dnu_components,
+            fit_models, validations, valid_physical, best_name, selection_note, best_n_comp, best_fit,
+            delta_nu_d, dnu_err, component_noise_errs)
 
-    # Generate the modulation-index plot
-    if mi is not None:
-        t_mod = t_burst[mi["t_centers"].astype(int)] if mi["t_centers"] is not None else t_burst
-        plot_modulation_index(
-            t_mod, t_burst, mi["mod_index"], mi["mod_err"], pulse_profile,
-            mi["weighted_mean"], mi["weighted_mean_err"],
-            dnu_d=mi["dnu_d"], dnu_d_err=mi["dnu_d_err"],
-            i_cut=mi["i_cut"], output=args.output, ncol=args.pub_col,
-        )
 
+def _report_scintillation(
+    args, t_scatt_fit_ms, t_scatt_fit_err_ms, user_dnu_components, fit_models, validations, valid_physical,
+    best_name, selection_note, best_n_comp, best_fit, component_noise_errs, spectrum, delta_nu_d,
+    nu_center_mhz, band_scintillation_results, band_powerlaw_fit
+):
+    """Print section 1 (scintillation and modulation index); returns the scaled Delta nu_d and the modulation index."""
     # ------------------------------------------------------------------
     # ===== SECTION 1: SCINTILLATION & MODULATION INDEX =====
     # ------------------------------------------------------------------
@@ -761,6 +719,8 @@ def main():
     if user_dnu_components is not None:
         dnu_strs = ", ".join(f"{d:.4f}" for _, d in user_dnu_components)
         print(f"\n  Δν_d (provided) = [{dnu_strs}] MHz  — Lorentzian fitting skipped")
+
+    m = None   # modulation index from the best ACF model (None with --dnu-mhz)
 
     # Lorentzian model comparison table
     if fit_models:
@@ -826,8 +786,8 @@ def main():
             print(f"    C   (offset)           = {C_fit:.6f}")
             for i, (w, d) in enumerate(components):
                 errs    = component_noise_errs[i] if i < len(component_noise_errs) else {}
-                dnu_err = errs.get("dnu_err", np.nan)
-                err_str = f" ± {dnu_err:.4f}" if np.isfinite(dnu_err) else ""
+                comp_err = errs.get("dnu_err", np.nan)
+                err_str = f" ± {comp_err:.4f}" if np.isfinite(comp_err) else ""
                 n_eff_str = f", N_eff={errs.get('n_eff', np.nan):.1f}" \
                             if np.isfinite(errs.get("n_eff", np.nan)) else ""
                 snr_str   = f", SNR/scintle={errs.get('snr_per_scintle', np.nan):.2f}" \
@@ -878,8 +838,13 @@ def main():
             print(f"    Scaled Δν_d = {delta_nu_d_scaled:.6f}{err_str} MHz")
         except Exception as e:
             print(f"  Δν_d scaling failed: {e}")
+    return delta_nu_d_scaled, m
 
-    # ------------------------------------------------------------------
+
+def _report_screens(
+    args, delta_nu_d, delta_nu_d_scaled, nu_center_mhz, t_scatt_fit_ms, m, fit_models, best_fit, best_n_comp
+):
+    """Print section 2: screen distances from the two-screen model, with an optional NE2025 L_g."""
     # ===== SECTION 2: SCREEN DISTANCE ESTIMATES =====
     # ------------------------------------------------------------------
 
@@ -920,7 +885,7 @@ def main():
                 lg_peak_kpc, cn2_peak, lg_eff_kpc = estimate_lg_kpc_from_ne2025(
                     gl_for_lg, gb_for_lg, ds_kpc_for_calc,
                     max_dist_kpc=args.lg_max_dist_kpc,
-                    output=args.output
+                    output=None if args.no_plot else args.output,
                 )
                 lg_kpc_for_calc = lg_peak_kpc
                 if lg_eff_kpc is not None and lg_eff_kpc > 0:
@@ -1010,6 +975,13 @@ def main():
         if missing:
             print(f"\nTwo-screen estimate skipped (missing: {', '.join(missing)})")
 
+
+def _make_plots(
+    args, freq, raw_spectrum, mean_model, spec_index_used, lags_plot_sym, acf_plot_sym, lags_lorentz_fit,
+    acf_lorentz_fit, fit_models, best_fit, best_n_comp, component_noise_errs, delta_nu_d, dnu_err,
+    band_scintillation_results, band_powerlaw_fit
+):
+    """Spectrum, ACF, Lorentzian-diagnostic and band power-law figures."""
     # ------------------------------------------------------------------
     # Plots
     # ------------------------------------------------------------------
@@ -1048,6 +1020,120 @@ def main():
             output=args.output,
             fit_max_lag_mhz=args.fit_max_lag,
         )
+
+
+def build_parser():
+    """Argument parser for ``frbop scint``."""
+    parser = argparse.ArgumentParser(description="Fit FRB scintillation from dynamic spectrum files")
+    parser.add_argument("ds",
+                        help="Stokes I dynamic spectrum .npy, or a *_stokes.npz archive (then --freq/--time are ignored)")
+    add_axes(parser)
+    add_burst_gating(parser, smooth=1, threshold=1.0,
+                     threshold_help="Minimum per-channel S/N (model / off-pulse RMS) for a channel to enter the "
+                                    "corrected spectrum (default: 1.0)")
+    add_peak_selection(parser)
+    parser.add_argument("--manual-peak-fwhm", action="store_true",
+                        help="Click a peak once and gate the burst using its FWHM.")
+    parser.add_argument("--auto-peak-fwhm",   action="store_true",
+                        help="Use the argmax peak and gate the burst using its FWHM.")
+    add_band_split(parser)
+    parser.add_argument("--manual-freq-bands", "--manual-freq", "--manual-freqs",  action="store_true")
+    parser.add_argument("--freq-band-indices", "--freq-indices", nargs='*', type=int, default=None)
+    parser.add_argument("--freq-band-mhz",    nargs='*', type=float, default=None,
+                        help="Specify frequency bands by MHz pairs (e.g. 1300 1350 1350 1400). "
+                             "Pairs are (low_mhz, high_mhz) for each band.")
+    add_offpulse_fraction(parser)
+    parser.add_argument("--fmin",   type=float, default=None,
+                        help="Lower frequency bound [MHz] for channels used in the Lorentzian ACF fit.")
+    parser.add_argument("--fmax",   type=float, default=None,
+                        help="Upper frequency bound [MHz] for channels used in the Lorentzian ACF fit.")
+    parser.add_argument("--fit-max-lag",       type=float, default=8.0)
+    parser.add_argument("--lag-zoom",          type=float, default=None,
+                        help="Zoom factor for ACF lag axis in diagnostic plots.")
+    parser.add_argument("--mod-plot", action="store_true",
+                        help="Generate time-resolved modulation index plot.")
+    parser.add_argument("--mod-sigma", type=float, default=3.0,
+                        help="I significance threshold (sigma) for modulation index (default: 3.0).")
+    parser.add_argument("--mod-nbins", type=int, default=None,
+                        help="Number of time bins for binned modulation index (default: per-sample).")
+    parser.add_argument("--mod-max-err", type=float, default=0.1,
+                        help="Drop time bins whose modulation-index error is >= this, or whose m >= 1 "
+                             "(failed low-S/N fits; default 0.1). The per-bin ACF fit uses --fit-max-lag.")
+    parser.add_argument("--dnu-mhz",           type=float, nargs='+', default=None,
+                        help="Provide one or more Δν_d values in MHz (skips Lorentzian fitting). "
+                             "E.g. --dnu-mhz 0.68 3.2 for two components.")
+    parser.add_argument("--dnu-ref-freq-mhz",  type=float, default=None)
+    parser.add_argument("--bline", action="store_true", 
+                            help="Baseline correct dynamic spectrum.")
+    parser.add_argument("--raw-acf", action="store_true",
+                        help="Use raw ACF instead of corrected spectrum ACF for Lorentzian fitting.")
+    add_output(parser, default="fit_scint", ext="pdf", pub_col=2,
+               help="Output file stem for the figures; an extension here overrides --ext (default: fit_scint)")
+    parser.add_argument("--time-acf-model",    choices=["exp", "gauss"], default="exp")
+    parser.add_argument("--fit-max-tau",       type=float, default=100.0)
+    parser.add_argument("--tau-ms",            type=float, default=None)
+    parser.add_argument("--redshift",          type=float, default=None)
+    parser.add_argument("--ds-kpc",            type=float, default=None)
+    parser.add_argument("--center-freq-mhz",   type=float, default=None)
+    parser.add_argument("--mg",                type=float, default=None)
+    parser.add_argument("--lg-kpc",            type=float, default=None)
+    parser.add_argument("--estimate-lg-ne2025", "--lg-ne2025", action="store_true")
+    parser.add_argument("--gl-deg",            type=float, default=None)
+    parser.add_argument("--gb-deg",            type=float, default=None)
+    parser.add_argument("--ra-hms",            type=str,   default=None)
+    parser.add_argument("--dec-dms",           type=str,   default=None)
+    parser.add_argument("--lg-max-dist-kpc",   type=float, default=50.0)
+    parser.add_argument("--scatt-ref-freq-mhz", "--scatt-freq", type=float, default=None,
+                        help="Frequency [MHz] at which to predict τ_scatt, Δν_d, and t_scint "
+                             "from the NE2025 Galactic screen (requires --estimate-lg-ne2025). "
+                             "Defaults to the observing centre frequency if not supplied.")
+    parser.add_argument("--iss-velocity-km-s",  type=float, default=100.0,
+                        help="Assumed ISS transverse velocity in km/s for scintillation "
+                             "timescale prediction (default: 100 km/s).")
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
+    args.output = with_ext(args.output, args.ext)
+    set_pub_col(args.pub_col)
+    set_pub_style(use_latex=False)
+
+    freq, time, nfreq, df, nu_center_mhz, off_pulse, onpulse_mask, burst_ds = _load_and_gate(args)
+    (freq_mask, mi, pulse_profile, t_burst,
+     t_scatt_fit_ms, t_scatt_fit_err_ms) = _fit_profile_and_modulation(
+        args, burst_ds, freq, nfreq, off_pulse, onpulse_mask, time)
+    (raw_spectrum, corrected_spectrum, mean_model, spec_index_used, off_pulse_rms,
+     spectrum_acf, df_acf, off_pulse_rms_acf, raw_spectrum_acf, raw_mean_acf) = _prepare_spectrum(
+        args, burst_ds, df, freq, freq_mask, off_pulse)
+    band_scintillation_results, band_powerlaw_fit = _band_scintillation(
+        args, corrected_spectrum, freq, nu_center_mhz, off_pulse, off_pulse_rms, raw_spectrum)
+    (spectrum, lags_plot_sym, acf_plot_sym, lags_lorentz_fit, acf_lorentz_fit, user_dnu_components,
+     fit_models, validations, valid_physical, best_name, selection_note, best_n_comp, best_fit,
+     delta_nu_d, dnu_err, component_noise_errs) = _fit_acf(
+        args, spectrum_acf, df_acf, off_pulse_rms_acf, raw_spectrum_acf, raw_mean_acf)
+
+    if mi is not None and not args.no_plot:
+        t_mod = t_burst[mi["t_centers"].astype(int)] if mi["t_centers"] is not None else t_burst
+        plot_modulation_index(
+            t_mod, t_burst, mi["mod_index"], mi["mod_err"], pulse_profile,
+            mi["weighted_mean"], mi["weighted_mean_err"],
+            dnu_d=mi["dnu_d"], dnu_d_err=mi["dnu_d_err"],
+            i_cut=mi["i_cut"], output=args.output, ncol=args.pub_col,
+        )
+
+    delta_nu_d_scaled, m = _report_scintillation(
+        args, t_scatt_fit_ms, t_scatt_fit_err_ms, user_dnu_components, fit_models, validations,
+        valid_physical, best_name, selection_note, best_n_comp, best_fit, component_noise_errs, spectrum,
+        delta_nu_d, nu_center_mhz, band_scintillation_results, band_powerlaw_fit)
+    _report_screens(args, delta_nu_d, delta_nu_d_scaled, nu_center_mhz, t_scatt_fit_ms, m,
+                    fit_models, best_fit, best_n_comp)
+
+    if not args.no_plot:
+        _make_plots(
+            args, freq, raw_spectrum, mean_model, spec_index_used, lags_plot_sym, acf_plot_sym,
+            lags_lorentz_fit, acf_lorentz_fit, fit_models, best_fit, best_n_comp, component_noise_errs,
+            delta_nu_d, dnu_err, band_scintillation_results, band_powerlaw_fit)
 
 
 if __name__ == "__main__":
