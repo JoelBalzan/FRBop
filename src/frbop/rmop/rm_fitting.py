@@ -69,14 +69,860 @@ def _resolve_freq_band_idx(
     return None
 
 
-def main() -> None:
-    """Entry point for the RM fitting CLI."""
-    parser = build_parser()
-    args = parser.parse_args()
-    apply_named_defaults(args, parser)
-    if args.tau is not None and args.tau_freq is None and not args.no_rm_tau:
-        parser.error("--tau needs --tau-freq, the frequency [MHz] at which tau was measured")
+def _run_time_averaged(
+        args, circle_segments, freq_hz, freq_hz_unbinned,
+        stokes_i, stokes_q, stokes_u, stokes_v,
+        sigma_i_chan, sigma_q_chan, sigma_u_chan, sigma_v_chan,
+        sigma_i_chan_base, sigma_q_chan_base, sigma_u_chan_base, sigma_v_chan_base,
+        stokes_i_full_noise, stokes_q_full_noise, stokes_u_full_noise, stokes_v_full_noise,
+        burn_pol_frac_err, burn_valid_mask, burn_circ_frac_err, burn_circ_valid_mask,
+        tilt_chan, time_avg_extra_regions) -> bool:
+    """Time-averaged mode: fit the RM of the averaged spectrum, then the Burn's-law, Poincare, RM-tau and
+    per-peak figures. Returns False if the run stopped early."""
+    print(f"\nPerforming RM fitting using method: {args.method}")
 
+    fitter = RMFitter(freq_hz, stokes_i, stokes_q, stokes_u, stokes_v)
+
+    if args.method == "simple":
+        result = fitter._fit_rm_with_rmtools(rm_range=tuple(args.rm_range), n_rm=args.n_rm)
+        rm_peak_print = result.get("rm_clean_peak", result.get("rm_peak", np.nan))
+        rm_err = result.get("rm_clean_err", result.get("noise_estimate", 0) * 2)
+        print("\nResults (RM Synthesis - Simple Mode):")
+        print(f"  Peak RM = {rm_peak_print:.4f} +/- {rm_err:.4f} rad/m^2")
+        print(f"  SNR = {result.get('rm_peak_snr', np.nan):.2f}")
+        print(f"  Noise level = {result.get('noise_estimate', 0):.6f}")
+
+        if not args.no_plot:
+            plot_rm_results(
+                fitter,
+                result,
+                f"{args.output}_rm_results.{args.ext}",
+                pol_frac_err=burn_pol_frac_err,
+                valid_mask=burn_valid_mask,
+                circ_frac_err=burn_circ_frac_err,
+                circ_valid_mask=burn_circ_valid_mask,
+                show_frac_panel=not args.hide_rm_frac_panel,
+            )
+
+    elif args.method == "rm_synthesis":
+        result = fitter._fit_rm_with_rmtools(rm_range=tuple(args.rm_range), n_rm=args.n_rm)
+        rm_peak_print = result.get("rm_clean_peak", result.get("rm_peak", np.nan))
+        rm_err = result.get("rm_clean_err", result.get("noise_estimate", 0) * 2)
+        print("\nResults (RM Synthesis):")
+        print(f"  Peak RM = {rm_peak_print:.4f} +/- {rm_err:.4f} rad/m^2")
+        print(f"  SNR = {result.get('rm_peak_snr', np.nan):.2f}")
+        print(f"  Noise level = {result.get('noise_estimate', 0):.6f}")
+
+        if not args.no_plot:
+            plot_rm_results(
+                fitter,
+                result,
+                f"{args.output}_rm_results.{args.ext}",
+                pol_frac_err=burn_pol_frac_err,
+                valid_mask=burn_valid_mask,
+                circ_frac_err=burn_circ_frac_err,
+                circ_valid_mask=burn_circ_valid_mask,
+                show_frac_panel=not args.hide_rm_frac_panel,
+            )
+
+    elif args.method == "qu_fitting":
+        result = fitter.fit_rm_qufitting()
+        if result.get("success"):
+            print("\nResults (QU Fitting):")
+            print(f"  RM = {result['rm']:.4f} +/- {result['rm_err']:.4f} rad/m^2")
+            print(f"  Q0 = {result['q0']:.6f} +/- {result['q0_err']:.6f}")
+            print(f"  U0 = {result['u0']:.6f} +/- {result['u0_err']:.6f}")
+        else:
+            print("QU fitting failed!")
+
+    elif args.method == "rmnest":
+        rmnest_outdir = args.rmnest_outdir or f"{args.output}_rmnest"
+        rmnest_label = args.rmnest_label or args.output
+        try:
+            result = fitter.fit_rm_rmnest(
+                gfr=args.rmnest_gfr,
+                free_alpha=args.rmnest_free_alpha,
+                outdir=rmnest_outdir,
+                label=rmnest_label,
+                sampler=args.rmnest_sampler,
+            )
+        except ImportError as exc:
+            print(f"RMNest unavailable: {exc}")
+            return False
+        param_name = result["param_name"].upper()
+        median = result["median"]
+        low = result["low"]
+        high = result["high"]
+        print("\nResults (RMNest):")
+        print(f"  {param_name} = {median:.4f} +{high - median:.4f}/-{median - low:.4f}")
+        print(f"  Output directory: {result['rmnest_outdir']}")
+        print(f"  Bilby result: {result['rmnest_post_json']}")
+
+    if args.time_avg and not args.no_plot:
+        burn_out = f"{args.output}_burns_law.{args.ext}"
+        burn_fit = plot_burns_law_fits(
+            fitter,
+            burn_out,
+            pol_frac_err=burn_pol_frac_err,
+            valid_mask=burn_valid_mask,
+            circ_frac_err=burn_circ_frac_err,
+            circ_valid_mask=burn_circ_valid_mask,
+            turbulent_radius_pc=args.turbulent_radius_pc,
+            screen_scale_cm=args.screen_scale_cm,
+        )
+
+        if not args.no_rm_tau and args.tau is not None and args.rm is not None:
+            sigma_rm = burn_fit.get("sigma_rm") if burn_fit is not None else None
+            sigma_rm_err = burn_fit.get("sigma_rm_err") if burn_fit is not None else None
+            if sigma_rm is None or sigma_rm_err is None:
+                print("  RM-tau correlation plot skipped: Burn-law sigma_RM fit unavailable.")
+            elif not np.isfinite(args.rm) or args.rm == 0.0:
+                print("  RM-tau correlation plot skipped: no valid RM provided (--rm).")
+            else:
+                try:
+                    plot_rm_tau_correlation(
+                        sigma_rm=sigma_rm,
+                        sigma_rm_err=sigma_rm_err,
+                        rm=args.rm,
+                        tau=args.tau,
+                        tau_err=args.tau_err,
+                        output_file=f"{args.output}_rm_tau.{args.ext}",
+                        name=args.tau_name,
+                        freq_mhz=args.tau_freq,
+                        ref_freq_mhz=args.ref_freq,
+                        scattering_index=args.scattering_index,
+                        scattering_index_err=args.scattering_index_err,
+                        print_table=False
+                    )
+
+                    if args.ra is not None and args.dec is not None and args.z is not None:
+                        plot_rm_tau_correlation_host_frame(
+                            sigma_rm=sigma_rm,
+                            sigma_rm_err=sigma_rm_err,
+                            rm=args.rm,
+                            rm_err=args.rm_err,
+                            tau=args.tau,
+                            tau_err=args.tau_err,
+                            ra=args.ra,
+                            dec=args.dec,
+                            z=args.z,
+                            output_file=f"{args.output}_rm_tau_host_frame.{args.ext}",
+                            name=args.tau_name,
+                            print_table=False
+                        )
+                        plot_rm_tau_correlation_host_frame(
+                            sigma_rm=sigma_rm,
+                            sigma_rm_err=sigma_rm_err,
+                            rm=args.rm,
+                            rm_err=args.rm_err,
+                            tau=args.tau,
+                            tau_err=args.tau_err,
+                            ra=args.ra,
+                            dec=args.dec,
+                            z=args.z,
+                            output_file=f"{args.output}_rm_tau_host_frame_detections.{args.ext}",
+                            name=args.tau_name,
+                            exclude_upper_limits=True,
+                            print_table=False,
+                        )
+                        plot_rm_tau_correlation_host_frame(
+                            sigma_rm=sigma_rm,
+                            sigma_rm_err=sigma_rm_err,
+                            rm=args.rm,
+                            rm_err=args.rm_err,
+                            tau=args.tau,
+                            tau_err=args.tau_err,
+                            ra=args.ra,
+                            dec=args.dec,
+                            z=args.z,
+                            output_file=f"{args.output}_rm_tau_host_frame_reliable.{args.ext}",
+                            name=args.tau_name,
+                            rm_host_sigma_min=args.rm_host_sigma_min,
+                            print_table=False,
+                        )
+                    else:
+                        print("  Host-frame RM-tau correlation plot skipped: "
+                             "--ra/--dec/--z not available for this burst.")
+                except Exception as exc:
+                    print(f"  RM-tau correlation plot skipped: {exc}")
+        elif not args.no_rm_tau:
+            print("  Provide --rm (measured RM, rad/m^2) and --tau (scattering timescale in ms) to auto-generate the RM-tau correlation plot.")
+
+        plot_polarisation_fraction_acf_ccf(
+            fitter,
+            f"{args.output}_frac_correlation.{args.ext}",
+        )
+
+        if args.poincare_tilt is not None:
+            if tilt_chan is None:
+                print("  --poincare-tilt needs Stokes V and its off-pulse noise; skipping.")
+            else:
+                if args.poincare_tilt_rm is not None:
+                    rm_tilt = float(args.poincare_tilt_rm)
+                else:
+                    rm_tilt = float(result.get("rm_clean_peak", result.get("rm_peak", result.get(
+                        "rm", result.get("median", np.nan))))) if isinstance(result, dict) else np.nan
+                if not np.isfinite(rm_tilt):
+                    print("  --poincare-tilt: no fitted RM available; pass --poincare-tilt-rm. Skipping.")
+                else:
+                    if args.poincare_tilt_rm_applied != 0 and abs(rm_tilt) > 0.25 * abs(args.poincare_tilt_rm_applied):
+                        print(f"  WARNING (--poincare-tilt): the fitted RM ({rm_tilt:.1f}) is large, so the cube looks "
+                              f"un-derotated, but --poincare-tilt-rm-applied={args.poincare_tilt_rm_applied:g} adds "
+                              f"rotation back; the bins will be rotated by {rm_tilt + args.poincare_tilt_rm_applied:.1f}. "
+                              "Drop --poincare-tilt-rm-applied for an un-derotated cube.")
+                    tilt_res = poincare_tilt_test(
+                        **tilt_chan, rm=rm_tilt, n_bins=args.poincare_tilt,
+                        exclude_edge_bins=args.exclude_edge_bins,
+                        rm_applied=args.poincare_tilt_rm_applied)
+                    if tilt_res is not None:
+                        print_tilt_summary(tilt_res)
+                        plot_poincare_tilt(tilt_res, f"{args.output}_poincare_tilt.{args.ext}",
+                                           lat_lim=tuple(args.pcrop_lat) if args.pcrop_lat is not None else None)
+
+        if args.poincare:
+            freq_band_ranges: Optional[List[Tuple[int, int]]] = None
+            if args.poincare_freq_bands_manual:
+                freq_band_ranges = select_frequency_bands_manual(
+                    freq_hz / 1e6,
+                    np.nanmean(stokes_i, axis=-1) if stokes_i.ndim > 1 else stokes_i,
+                    dspec=stokes_i if stokes_i.ndim == 2 else None,
+                )
+            elif args.poincare_freq_bands is not None or args.poincare_freq_bands_snr is not None:
+                if args.poincare_freq_bands_snr is not None:
+                    n_bands = args.poincare_freq_bands_snr
+                    n_common = len(freq_hz)
+                    if sigma_i_chan is not None:
+                        n_common = min(n_common, len(sigma_i_chan))
+                    n_common = min(n_common, len(stokes_i))
+                    freq_mhz_common = (freq_hz[:n_common] / 1e6) if n_common > 0 else freq_hz / 1e6
+                    stokes_i_common = stokes_i[:n_common] if n_common > 0 else stokes_i
+                    if sigma_i_chan is not None:
+                        sigma_i_common = sigma_i_chan[:n_common] if n_common > 0 else sigma_i_chan
+                        snr_weights = np.where(
+                            np.isfinite(sigma_i_common),
+                            np.abs(stokes_i_common) / (sigma_i_common + 1e-10),
+                            0.0,
+                        )
+                    else:
+                        snr_weights = np.abs(stokes_i_common)
+                    freq_band_ranges = split_frequency_bands_equal_snr(
+                        freq_mhz_common,
+                        snr_weights,
+                        n_bands,
+                        min_channels=args.poincare_freq_bands_min_channels,
+                    )
+                else:
+                    freq_band_ranges = split_frequency_bands_equal(
+                        freq_hz / 1e6,
+                        args.poincare_freq_bands,
+                    )
+                if freq_band_ranges is not None and len(freq_band_ranges) == 0:
+                    freq_band_ranges = None
+
+            plot_poincare_sphere_frequency(
+                freq_hz,
+                stokes_i,
+                stokes_q,
+                stokes_u,
+                stokes_v,
+                f"{args.output}_poincare_frequency.{args.ext}",
+                sigma_i=sigma_i_chan,
+                sigma_q=sigma_q_chan,
+                sigma_u=sigma_u_chan,
+                sigma_v=sigma_v_chan,
+                snr_threshold=2.0,
+                exclude_edge_bins=args.exclude_edge_bins,
+                interactive=args.poincare_interactive,
+                force_surface=args.poincare_surface,
+                circle_fit_mode=args.poincare_circle_fit,
+                circle_fit_segments=circle_segments,
+            )
+
+            if args.poincare_projections:
+                proj_tag = str(args.poincare_projections).lower()
+                plot_poincare_projections_frequency(
+                    freq_hz,
+                    stokes_i,
+                    stokes_q,
+                    stokes_u,
+                    stokes_v,
+                    f"{args.output}_poincare_projections_{proj_tag}.{args.ext}",
+                    projection_type=args.poincare_projections,
+                    sigma_i=sigma_i_chan,
+                    sigma_q=sigma_q_chan,
+                    sigma_u=sigma_u_chan,
+                    sigma_v=sigma_v_chan,
+                    snr_threshold=2.0,
+                    exclude_edge_bins=args.exclude_edge_bins,
+                    force_surface=args.poincare_surface,
+                    circle_fit_mode=args.poincare_circle_fit,
+                    circle_fit_segments=circle_segments,
+                    center=tuple(args.poincare_proj_center)
+                    if args.poincare_proj_center is not None
+                    else None,
+                    pcrop=args.pcrop,
+                    pcrop_lat=tuple(args.pcrop_lat)
+                    if args.pcrop_lat is not None else None,
+                    pcrop_lon=tuple(args.pcrop_lon)
+                    if args.pcrop_lon is not None else None,
+                )
+
+            if freq_band_ranges is not None:
+                for band_idx, (start_idx, stop_idx) in enumerate(freq_band_ranges, start=1):
+                    band_slice = slice(start_idx, stop_idx)
+                    band_tag = f"band{band_idx:02d}"
+                    plot_poincare_sphere_frequency(
+                        freq_hz[band_slice],
+                        stokes_i[band_slice],
+                        stokes_q[band_slice],
+                        stokes_u[band_slice],
+                        stokes_v[band_slice] if stokes_v is not None else None,
+                        f"{args.output}_poincare_frequency_{band_tag}.{args.ext}",
+                        sigma_i=sigma_i_chan[band_slice] if sigma_i_chan is not None else None,
+                        sigma_q=sigma_q_chan[band_slice] if sigma_q_chan is not None else None,
+                        sigma_u=sigma_u_chan[band_slice] if sigma_u_chan is not None else None,
+                        sigma_v=sigma_v_chan[band_slice] if sigma_v_chan is not None else None,
+                        snr_threshold=2.0,
+                        exclude_edge_bins=args.exclude_edge_bins,
+                        interactive=args.poincare_interactive,
+                        force_surface=args.poincare_surface,
+                        circle_fit_mode=args.poincare_circle_fit,
+                        circle_fit_segments=circle_segments,
+                    )
+
+                    if args.poincare_projections:
+                        proj_tag = str(args.poincare_projections).lower()
+                        plot_poincare_projections_frequency(
+                            freq_hz[band_slice],
+                            stokes_i[band_slice],
+                            stokes_q[band_slice],
+                            stokes_u[band_slice],
+                            stokes_v[band_slice] if stokes_v is not None else None,
+                            f"{args.output}_poincare_projections_{proj_tag}_{band_tag}.{args.ext}",
+                            projection_type=args.poincare_projections,
+                            sigma_i=sigma_i_chan[band_slice] if sigma_i_chan is not None else None,
+                            sigma_q=sigma_q_chan[band_slice] if sigma_q_chan is not None else None,
+                            sigma_u=sigma_u_chan[band_slice] if sigma_u_chan is not None else None,
+                            sigma_v=sigma_v_chan[band_slice] if sigma_v_chan is not None else None,
+                            snr_threshold=2.0,
+                            exclude_edge_bins=args.exclude_edge_bins,
+                            force_surface=args.poincare_surface,
+                            circle_fit_mode=args.poincare_circle_fit,
+                            circle_fit_segments=circle_segments,
+                            center=tuple(args.poincare_proj_center)
+                            if args.poincare_proj_center is not None
+                            else None,
+                    pcrop=args.pcrop,
+                    pcrop_lat=tuple(args.pcrop_lat)
+                    if args.pcrop_lat is not None else None,
+                    pcrop_lon=tuple(args.pcrop_lon)
+                    if args.pcrop_lon is not None else None,
+                )
+
+    if args.time_avg and len(time_avg_extra_regions) > 0 and stokes_i is not None:
+        for i_extra, (pk_start, pk_end) in enumerate(time_avg_extra_regions, start=2):
+            print(f"\nProcessing additional selected peak {i_extra}: bins {pk_start} to {pk_end}")
+            n_time_pk = max(1, pk_end - pk_start + 1)
+
+            stokes_i_pk = np.mean(stokes_i_full_noise[:, pk_start : pk_end + 1], axis=1)
+            stokes_q_pk = np.mean(stokes_q_full_noise[:, pk_start : pk_end + 1], axis=1)
+            stokes_u_pk = np.mean(stokes_u_full_noise[:, pk_start : pk_end + 1], axis=1)
+            stokes_v_pk = np.mean(stokes_v_full_noise[:, pk_start : pk_end + 1], axis=1) if stokes_v is not None else None
+
+            freq_pk = (
+                freq_hz_unbinned.copy()
+                if freq_hz_unbinned is not None
+                else np.asarray(freq_hz, dtype=float).copy()
+            )
+            sigma_i_pk = sigma_i_chan_base.copy() / np.sqrt(n_time_pk)
+            sigma_q_pk = sigma_q_chan_base.copy() / np.sqrt(n_time_pk)
+            sigma_u_pk = sigma_u_chan_base.copy() / np.sqrt(n_time_pk)
+            sigma_v_pk = (
+                sigma_v_chan_base.copy() / np.sqrt(n_time_pk)
+                if sigma_v_chan_base is not None
+                else None
+            )
+
+            n_freq_pk = len(freq_pk)
+            if args.freq_bins is not None and args.freq_bins > 0 and args.freq_bins < n_freq_pk:
+                n_freq_bins_actual = min(args.freq_bins, n_freq_pk)
+                freq_bin_size = int(np.ceil(n_freq_pk / n_freq_bins_actual))
+                n_freq_bins_actual = (n_freq_pk + freq_bin_size - 1) // freq_bin_size
+
+                freq_b = np.zeros(n_freq_bins_actual)
+                i_b = np.zeros(n_freq_bins_actual)
+                q_b = np.zeros(n_freq_bins_actual)
+                u_b = np.zeros(n_freq_bins_actual)
+                v_b = np.zeros(n_freq_bins_actual) if stokes_v_pk is not None else None
+                si_b = np.zeros(n_freq_bins_actual)
+                sq_b = np.zeros(n_freq_bins_actual)
+                su_b = np.zeros(n_freq_bins_actual)
+                sv_b = np.zeros(n_freq_bins_actual) if sigma_v_pk is not None else None
+
+                for i_bin in range(n_freq_bins_actual):
+                    bin_start = i_bin * freq_bin_size
+                    bin_end = min((i_bin + 1) * freq_bin_size, n_freq_pk)
+                    if bin_end <= bin_start:
+                        continue
+                    n_chan_bin = max(1, bin_end - bin_start)
+                    freq_b[i_bin] = np.mean(freq_pk[bin_start:bin_end])
+                    i_b[i_bin] = np.mean(stokes_i_pk[bin_start:bin_end])
+                    q_b[i_bin] = np.mean(stokes_q_pk[bin_start:bin_end])
+                    u_b[i_bin] = np.mean(stokes_u_pk[bin_start:bin_end])
+                    if stokes_v_pk is not None:
+                        v_b[i_bin] = np.mean(stokes_v_pk[bin_start:bin_end])
+                    si_b[i_bin] = np.sqrt(np.sum(sigma_i_pk[bin_start:bin_end] ** 2)) / n_chan_bin
+                    sq_b[i_bin] = np.sqrt(np.sum(sigma_q_pk[bin_start:bin_end] ** 2)) / n_chan_bin
+                    su_b[i_bin] = np.sqrt(np.sum(sigma_u_pk[bin_start:bin_end] ** 2)) / n_chan_bin
+                    if sigma_v_pk is not None:
+                        sv_b[i_bin] = (
+                            np.sqrt(np.sum(sigma_v_pk[bin_start:bin_end] ** 2)) / n_chan_bin
+                        )
+
+                freq_pk = freq_b
+                stokes_i_pk = i_b
+                stokes_q_pk = q_b
+                stokes_u_pk = u_b
+                if stokes_v_pk is not None:
+                    stokes_v_pk = v_b
+                sigma_i_pk = si_b
+                sigma_q_pk = sq_b
+                sigma_u_pk = su_b
+                sigma_v_pk = sv_b
+
+            if args.exclude_edge_bins > 0:
+                n_freq_pk_cur = len(freq_pk)
+                if (2 * args.exclude_edge_bins) >= n_freq_pk_cur:
+                    print(
+                        f"  Skipping peak {i_extra}: --exclude-edge-bins={args.exclude_edge_bins} "
+                        f"would remove all channels (n_freq={n_freq_pk_cur})."
+                    )
+                    continue
+                trim_slice_pk = slice(args.exclude_edge_bins, n_freq_pk_cur - args.exclude_edge_bins)
+                freq_pk = np.asarray(freq_pk, dtype=float)[trim_slice_pk]
+                stokes_i_pk = np.asarray(stokes_i_pk, dtype=float)[trim_slice_pk]
+                stokes_q_pk = np.asarray(stokes_q_pk, dtype=float)[trim_slice_pk]
+                stokes_u_pk = np.asarray(stokes_u_pk, dtype=float)[trim_slice_pk]
+                if stokes_v_pk is not None:
+                    stokes_v_pk = np.asarray(stokes_v_pk, dtype=float)[trim_slice_pk]
+                sigma_i_pk = np.asarray(sigma_i_pk, dtype=float)[trim_slice_pk]
+                sigma_q_pk = np.asarray(sigma_q_pk, dtype=float)[trim_slice_pk]
+                sigma_u_pk = np.asarray(sigma_u_pk, dtype=float)[trim_slice_pk]
+                if sigma_v_pk is not None:
+                    sigma_v_pk = np.asarray(sigma_v_pk, dtype=float)[trim_slice_pk]
+
+            if args.freq_band_mhz is not None or args.freq_band_indices is not None or args.manual_freq_bands:
+                freq_band_pk = _resolve_freq_band_idx(args, freq_pk, stokes_i_pk, dspec=stokes_i_pk if stokes_i_pk.ndim == 2 else None)
+                if freq_band_pk is not None:
+                    freq_pk = freq_pk[freq_band_pk]
+                    stokes_i_pk = stokes_i_pk[freq_band_pk]
+                    stokes_q_pk = stokes_q_pk[freq_band_pk]
+                    stokes_u_pk = stokes_u_pk[freq_band_pk]
+                    if stokes_v_pk is not None:
+                        stokes_v_pk = stokes_v_pk[freq_band_pk]
+                    sigma_i_pk = sigma_i_pk[freq_band_pk]
+                    sigma_q_pk = sigma_q_pk[freq_band_pk]
+                    sigma_u_pk = sigma_u_pk[freq_band_pk]
+                    if sigma_v_pk is not None:
+                        sigma_v_pk = sigma_v_pk[freq_band_pk]
+                    print(
+                        f"    Cropped peak {i_extra} to frequency band: "
+                        f"{freq_pk.min() / 1e6:.2f} - {freq_pk.max() / 1e6:.2f} MHz "
+                        f"({len(freq_pk)} channels)"
+                    )
+
+            l_pk, sigma_l_pk, l_det_pk = debiased_linear_from_qu(
+                stokes_q_pk, stokes_u_pk, sigma_q_pk, sigma_u_pk,
+            )
+            l_pk[~l_det_pk] = 0.0
+            burn_err_pk = np.sqrt(
+                (sigma_l_pk / (stokes_i_pk + 1e-10)) ** 2
+                + ((l_pk * sigma_i_pk) / ((stokes_i_pk + 1e-10) ** 2)) ** 2
+            )
+            burn_mask_pk = stokes_i_snr_mask(stokes_i_pk, sigma_i_pk, threshold=2.0)
+            burn_err_pk[~burn_mask_pk] = np.nan
+            burn_err_pk = np.where(
+                np.isfinite(burn_err_pk) & (burn_err_pk > 0), burn_err_pk, np.nan
+            )
+            burn_circ_err_pk = None
+            if stokes_v_pk is not None and sigma_v_pk is not None:
+                burn_circ_err_pk = np.sqrt(
+                    (sigma_v_pk / (stokes_i_pk + 1e-10)) ** 2
+                    + ((np.abs(stokes_v_pk) * sigma_i_pk) / ((stokes_i_pk + 1e-10) ** 2)) ** 2
+                )
+                burn_circ_err_pk[~burn_mask_pk] = np.nan
+                burn_circ_err_pk = np.where(
+                    np.isfinite(burn_circ_err_pk) & (burn_circ_err_pk > 0),
+                    burn_circ_err_pk,
+                    np.nan,
+                )
+
+            fitter_pk = RMFitter(freq_pk, stokes_i_pk, stokes_q_pk, stokes_u_pk, stokes_v_pk)
+            output_prefix_pk = f"{args.output}_peak{i_extra}"
+
+            if args.method in ["simple", "rm_synthesis"]:
+                result_pk = fitter_pk._fit_rm_with_rmtools(
+                    rm_range=tuple(args.rm_range), n_rm=args.n_rm
+                )
+                rm_peak_pk = result_pk.get("rm_clean_peak", result_pk.get("rm_peak", np.nan))
+                rm_err_pk = result_pk.get("rm_clean_err", result_pk.get("noise_estimate", 0) * 2)
+                print(f"  Peak RM = {rm_peak_pk:.4f} +/- {rm_err_pk:.4f} rad/m^2")
+                print(f"  SNR = {result_pk.get('rm_peak_snr', np.nan):.2f}")
+
+                if not args.no_plot:
+                    plot_rm_results(
+                        fitter_pk,
+                        result_pk,
+                        f"{output_prefix_pk}_rm_results.{args.ext}",
+                        pol_frac_err=burn_err_pk,
+                        valid_mask=burn_mask_pk,
+                        circ_frac_err=burn_circ_err_pk,
+                        circ_valid_mask=burn_mask_pk,
+                        show_frac_panel=not args.hide_rm_frac_panel,
+                    )
+                    plot_burns_law_fits(
+                        fitter_pk,
+                        f"{output_prefix_pk}_burns_law.{args.ext}",
+                        pol_frac_err=burn_err_pk,
+                        valid_mask=burn_mask_pk,
+                        circ_frac_err=burn_circ_err_pk,
+                        circ_valid_mask=burn_mask_pk,
+                        turbulent_radius_pc=args.turbulent_radius_pc,
+                        screen_scale_cm=args.screen_scale_cm,
+                    )
+            elif args.method == "qu_fitting":
+                result_pk = fitter_pk.fit_rm_qufitting()
+                if result_pk.get("success"):
+                    print(f"  RM = {result_pk['rm']:.4f} +/- {result_pk['rm_err']:.4f} rad/m^2")
+                    if not args.no_plot:
+                        plot_burns_law_fits(
+                            fitter_pk,
+                            f"{output_prefix_pk}_burns_law.{args.ext}",
+                            pol_frac_err=burn_err_pk,
+                            valid_mask=burn_mask_pk,
+                            circ_frac_err=burn_circ_err_pk,
+                            circ_valid_mask=burn_mask_pk,
+                            turbulent_radius_pc=args.turbulent_radius_pc,
+                            screen_scale_cm=args.screen_scale_cm,
+                        )
+            elif args.method == "rmnest":
+                outdir_pk = (args.rmnest_outdir or f"{args.output}_rmnest") + f"_peak{i_extra}"
+                label_pk = (args.rmnest_label or args.output) + f"_peak{i_extra}"
+                try:
+                    result_pk = fitter_pk.fit_rm_rmnest(
+                        gfr=args.rmnest_gfr,
+                        free_alpha=args.rmnest_free_alpha,
+                        outdir=outdir_pk,
+                        label=label_pk,
+                        sampler=args.rmnest_sampler,
+                    )
+                    print(f"  RMNest output directory: {result_pk['rmnest_outdir']}")
+                except ImportError as exc:
+                    print(f"  RMNest unavailable for peak {i_extra}: {exc}")
+    return True
+
+
+def _run_time_series(
+        args, circle_segments, freq_hz, stokes_i,
+        stokes_q, stokes_u, stokes_v, time_array,
+        time_axis, time_unit, onpulse_mask, onpulse_regions,
+        off_std) -> bool:
+    """Time-series mode: RM, PA and polarisation fractions per time bin, and their figures.
+    Returns False if the run stopped early."""
+    if stokes_i.ndim != 2:
+        print("\nError: Time series mode requires 2D data arrays.")
+        return False
+    if args.method == "rmnest":
+        print("\nNote: RMNest time-series fitting can be slow. Outputs will be written per time bin.")
+
+    print(f"\nProcessing time series data: {stokes_i.shape[time_axis]} time samples")
+    print(f"Using method: {args.method}")
+    print("This may take a while...")
+
+    full_time_series_data = {
+        "time": time_array if time_array is not None else np.arange(stokes_i.shape[time_axis]),
+        "I": stokes_i,
+        "Q": stokes_q,
+        "U": stokes_u,
+    }
+    if stokes_v is not None:
+        full_time_series_data["V"] = stokes_v
+
+    ts_regions: List[Tuple[int, int]] = []
+    if onpulse_regions is not None and len(onpulse_regions) > 0:
+        ts_regions = onpulse_regions
+    elif onpulse_mask is not None:
+        ts_regions = [onpulse_mask]
+    else:
+        n_time = stokes_i.shape[time_axis]
+        ts_regions = [(0, n_time - 1)]
+
+    if onpulse_mask is not None:
+        m_start, m_end = onpulse_mask
+        if time_axis == 0:
+            plot_ts_data = {
+                "time": (time_array if time_array is not None else np.arange(stokes_i.shape[time_axis]))[m_start:m_end + 1],
+                "I": stokes_i[m_start:m_end + 1, :],
+                "Q": stokes_q[m_start:m_end + 1, :],
+                "U": stokes_u[m_start:m_end + 1, :],
+            }
+            if stokes_v is not None:
+                plot_ts_data["V"] = stokes_v[m_start:m_end + 1, :]
+        else:
+            plot_ts_data = {
+                "time": (time_array if time_array is not None else np.arange(stokes_i.shape[time_axis]))[m_start:m_end + 1],
+                "I": stokes_i[:, m_start:m_end + 1],
+                "Q": stokes_q[:, m_start:m_end + 1],
+                "U": stokes_u[:, m_start:m_end + 1],
+            }
+            if stokes_v is not None:
+                plot_ts_data["V"] = stokes_v[:, m_start:m_end + 1]
+    else:
+        plot_ts_data = full_time_series_data
+
+    all_rm_results: List[Dict] = []
+
+    for region_idx, (r_start, r_end) in enumerate(ts_regions):
+        print(f"\n  --- Fitting region {region_idx + 1}: time bins {r_start} to {r_end} ---")
+
+        if time_axis == 0:
+            region_data = {
+                "time": (time_array if time_array is not None else np.arange(stokes_i.shape[time_axis]))[r_start:r_end + 1],
+                "I": stokes_i[r_start:r_end + 1, :],
+                "Q": stokes_q[r_start:r_end + 1, :],
+                "U": stokes_u[r_start:r_end + 1, :],
+            }
+            if stokes_v is not None:
+                region_data["V"] = stokes_v[r_start:r_end + 1, :]
+        else:
+            region_data = {
+                "time": (time_array if time_array is not None else np.arange(stokes_i.shape[time_axis]))[r_start:r_end + 1],
+                "I": stokes_i[:, r_start:r_end + 1],
+                "Q": stokes_q[:, r_start:r_end + 1],
+                "U": stokes_u[:, r_start:r_end + 1],
+            }
+            if stokes_v is not None:
+                region_data["V"] = stokes_v[:, r_start:r_end + 1]
+
+        rm_result = fit_rm_time_series(
+            freq_hz,
+            region_data,
+            method=args.method,
+            rm_range=tuple(args.rm_range),
+            n_rm=args.n_rm,
+            rmnest_gfr=args.rmnest_gfr,
+            rmnest_free_alpha=args.rmnest_free_alpha,
+            rmnest_outdir=args.rmnest_outdir or f"{args.output}_rmnest_ts",
+            rmnest_label=args.rmnest_label or args.output,
+            rmnest_sampler=args.rmnest_sampler,
+            n_time_bins=args.time_bins,
+            exclude_edge_bins=0,
+            noise_fraction=args.offpulse,
+            offpulse_std=off_std,
+            jackknife_k=args.jackknife,
+        )
+
+        l_weights_region = None
+        if "L_frac_bin" in rm_result:
+            l_weights_region = np.asarray(rm_result["L_frac_bin"], dtype=float) ** 2
+        rm_diag_region = time_series_sigma_rm_diagnostic(rm_result["rm"], weights=l_weights_region)
+
+        print(f"    RM bins used = {rm_diag_region['n_valid']}/{rm_diag_region['n_total']}")
+        print(f"    Mean RM = {rm_diag_region['rm_mean']:.4f} rad/m^2")
+        print(f"    std_RM(time) = {rm_diag_region['std_rm_time']:.4f} rad/m^2")
+        if np.isfinite(rm_diag_region["weighted_std_rm_time"]):
+            print(f"    Weighted Mean RM (L^2) = {rm_diag_region['weighted_rm_mean']:.4f} rad/m^2")
+            print(f"    Weighted std_RM(time) (L^2) = {rm_diag_region['weighted_std_rm_time']:.4f} rad/m^2")
+        print(f"    Min RM = {rm_diag_region['rm_min']:.4f} rad/m^2")
+        print(f"    Max RM = {rm_diag_region['rm_max']:.4f} rad/m^2")
+
+        if "rm_err" in rm_result and np.any(np.isfinite(rm_result["rm_err"])):
+            print(f"    Mean RM err = {np.nanmean(rm_result['rm_err']):.4f} rad/m^2")
+
+        if "snr" in rm_result and np.any(rm_result["snr"] > 0):
+            print(f"    Mean SNR = {np.nanmean(rm_result['snr']):.2f}")
+
+        if "pa_deg" in rm_result:
+            print(f"    Mean PA = {np.nanmean(rm_result['pa_deg']):.2f} deg")
+            print(f"    Mean EA = {np.nanmean(rm_result['ea_deg']):.2f} deg")
+
+        all_rm_results.append(rm_result)
+
+    rm_results = {}
+    _concat_keys = ['time', 'rm', 'rm_err', 'snr', 'pa_deg', 'ea_deg',
+                    'pa_err', 'ea_err', 'i_snr', 'pol_angle_0',
+                    'pol_angle_ref', 'P_frac_bin', 'L_frac_bin',
+                    'V_frac_bin', 'q_bin', 'u_bin', 'v_bin',
+                    'time_bin_start', 'time_bin_end',
+                    'pa_corr_deg', 'pa_corr_err_deg', 'pa_corr_err_radiometer_deg',
+                    'pa_corr_rm_err_deg', 'pa_corr_dpsi_drm_deg', 'l_corr_frac',
+                    'q_corr_bin', 'u_corr_bin',
+                    'pa_corr_full', 'l_corr_full', 'rm_corr', 'rm_corr_err', 'time_full']
+    for key in _concat_keys:
+        parts = [r[key] for r in all_rm_results if key in r]
+        if parts:
+            rm_results[key] = np.concatenate(parts, axis=0)
+        else:
+            rm_results[key] = np.array([])
+    rm_results['is_binned'] = any(
+        r.get('is_binned', False) for r in all_rm_results
+    )
+
+    l_weights = None
+    if "L_frac_bin" in rm_results and len(rm_results["L_frac_bin"]) > 0:
+        l_weights = np.asarray(rm_results["L_frac_bin"], dtype=float) ** 2
+    rm_diag = time_series_sigma_rm_diagnostic(rm_results["rm"], weights=l_weights)
+
+    print("\nCombined Time Series Results:")
+    print(f"  RM bins used = {rm_diag['n_valid']}/{rm_diag['n_total']}")
+    print(f"  Mean RM = {rm_diag['rm_mean']:.4f} rad/m^2")
+    print(f"  std_RM(time) = {rm_diag['std_rm_time']:.4f} rad/m^2")
+    if np.isfinite(rm_diag["weighted_std_rm_time"]):
+        print(
+            f"  Weighted Mean RM (L^2) = {rm_diag['weighted_rm_mean']:.4f} rad/m^2"
+        )
+        print(
+            f"  Weighted std_RM(time) (L^2) = {rm_diag['weighted_std_rm_time']:.4f} rad/m^2"
+        )
+    print(f"  Min RM = {rm_diag['rm_min']:.4f} rad/m^2")
+    print(f"  Max RM = {rm_diag['rm_max']:.4f} rad/m^2")
+
+    if "rm_err" in rm_results and np.any(np.isfinite(rm_results["rm_err"])):
+        print(f"  Mean RM err = {np.nanmean(rm_results['rm_err']):.4f} rad/m^2")
+
+    if "snr" in rm_results and np.any(rm_results["snr"] > 0):
+        print(f"  Mean SNR = {np.nanmean(rm_results['snr']):.2f}")
+
+    if "pa_deg" in rm_results:
+        print(f"  Mean PA = {np.nanmean(rm_results['pa_deg']):.2f} deg")
+        print(f"  Mean EA = {np.nanmean(rm_results['ea_deg']):.2f} deg")
+
+    if "rm_corr" in rm_results:
+        rm_corr_valid = rm_results["rm_corr"][np.isfinite(rm_results["rm_corr"])]
+        if len(rm_corr_valid) > 0:
+            print(f"  Mean RM (corrected) = {np.nanmean(rm_corr_valid):.4f} rad/m^2")
+            print(f"  std RM (corrected)  = {np.nanstd(rm_corr_valid):.4f} rad/m^2")
+
+    if not args.no_plot:
+        if args.separate_peaks:
+            if time_axis == 0:
+                if onpulse_mask is not None:
+                    start_idx, end_idx = onpulse_mask
+                    full_time_profile = np.zeros(end_idx - start_idx + 1)
+                    if plot_ts_data["I"].ndim == 2:
+                        full_time_profile = np.sum(plot_ts_data["I"], axis=1)
+                else:
+                    full_time_profile = (
+                        np.sum(plot_ts_data["I"], axis=1)
+                        if plot_ts_data["I"].ndim == 2
+                        else None
+                    )
+            else:
+                if onpulse_mask is not None:
+                    start_idx, end_idx = onpulse_mask
+                    full_time_profile = np.zeros(end_idx - start_idx + 1)
+                    if plot_ts_data["I"].ndim == 2:
+                        full_time_profile = np.sum(plot_ts_data["I"], axis=0)
+                else:
+                    full_time_profile = (
+                        np.sum(plot_ts_data["I"], axis=0)
+                        if plot_ts_data["I"].ndim == 2
+                        else None
+                    )
+        else:
+            full_time_profile = None
+
+        plot_rm_time_series(
+            rm_results["time"],
+            rm_results,
+            f"{args.output}_time_series.{args.ext}",
+            time_profile=full_time_profile,
+            separate_peaks=args.separate_peaks,
+            min_gap_bins=args.min_gap_bins,
+            min_peak_bins=args.min_peak_bins,
+            max_merge_gap=args.max_merge_gap,
+            time_series_data=full_time_series_data,
+            freq_hz=freq_hz,
+            n_rm_bins=args.time_bins if args.time_bins and args.time_bins > 0 else None,
+            pa_scrunch=args.pa_scrunch,
+            noise_fraction=args.offpulse,
+            offpulse_std=off_std,
+            full_time_series=full_time_series_data.get('time') if 'time' in full_time_series_data else None,
+            peak_mask_bounds=onpulse_regions,
+            show_full_time=args.full_time,
+            show_legends=args.legends,
+            rm_fit_start_ms=args.rm_fit_start,
+        )
+
+        if args.derotate_plot:
+            full_res_time = rm_results.get('time_full')
+            plot_rm_corrected_time_series(
+                rm_results["time"],
+                rm_results,
+                f"{args.output}_corrected_time_series.{args.ext}",
+                time_series_data=full_time_series_data,
+                full_res_time=full_res_time,
+                pa_scrunch=args.pa_scrunch,
+                show_full_time=args.full_time,
+                show_legends=args.legends,
+            )
+
+        if args.poincare:
+            pt_bins = args.time_bins if args.time_bins and args.time_bins > 0 else None
+            if args.poincare_subbands and args.poincare_subbands > 1:
+                plot_poincare_sphere_subbands(
+                    plot_ts_data,
+                    freq_hz,
+                    f"{args.output}_poincare.{args.ext}",
+                    n_subbands=args.poincare_subbands,
+                    n_time_bins=pt_bins,
+                    noise_fraction=args.offpulse,
+                    time_unit=time_unit,
+                    interactive=args.poincare_interactive,
+                    force_surface=args.poincare_surface,
+                    offpulse_std=full_time_series_data,
+                    rm_results=rm_results,
+                    circle_fit_mode=args.poincare_circle_fit,
+                    circle_fit_segments=circle_segments,
+                )
+            else:
+                plot_poincare_sphere(
+                    plot_ts_data,
+                    f"{args.output}_poincare.{args.ext}",
+                    n_time_bins=pt_bins,
+                    noise_fraction=args.offpulse,
+                    time_unit=time_unit,
+                    interactive=args.poincare_interactive,
+                    force_surface=args.poincare_surface,
+                    rm_results=rm_results,
+                    offpulse_std=full_time_series_data,
+                    circle_fit_mode=args.poincare_circle_fit,
+                    circle_fit_segments=circle_segments,
+                )
+            if args.poincare_projections:
+                proj_tag = str(args.poincare_projections).lower()
+                plot_poincare_projections(
+                    plot_ts_data,
+                    f"{args.output}_poincare_projections_{proj_tag}.{args.ext}",
+                    projection_type=args.poincare_projections,
+                    n_time_bins=pt_bins,
+                    noise_fraction=args.offpulse,
+                    time_unit=time_unit,
+                    force_surface=args.poincare_surface,
+                    rm_results=rm_results,
+                    offpulse_std=full_time_series_data,
+                    circle_fit_mode=args.poincare_circle_fit,
+                    circle_fit_segments=circle_segments,
+                    center=tuple(args.poincare_proj_center)
+                    if args.poincare_proj_center is not None
+                    else None,
+                    pcrop=args.pcrop,
+                )
+    return True
+
+
+def _validate_and_load(args, parser):
+    """Check the input options and load the Stokes data (frequencies in Hz, times in s)."""
     stokes_axis = 0
     time_axis = 1
     freq_axis = 0
@@ -133,7 +979,15 @@ def main() -> None:
         freq_unit=freq_unit,
         time_unit=time_unit,
     )
+    return (freq_hz, stokes_i, stokes_q, stokes_u, stokes_v,
+            time_array, time_axis, freq_axis, time_unit, circle_segments)
 
+
+def _prepare_dynamic_spectrum(
+        args, freq_hz, stokes_i, stokes_q, stokes_u,
+        stokes_v, time_array, time_axis, freq_axis):
+    """For freq x time data: scrunch, estimate the off-pulse noise, find the on-pulse window and, with
+    --time-avg, average over time and bin in frequency. 1-D spectra pass through unchanged."""
     burn_pol_frac_err = None
     burn_valid_mask = None
     burn_circ_frac_err = None
@@ -146,6 +1000,12 @@ def main() -> None:
     freq_hz_unbinned = None
     onpulse_mask = None
     off_std = None
+    # set on the 2-D (freq x time) path only
+    sigma_i_chan = sigma_q_chan = sigma_u_chan = sigma_v_chan = None
+    stokes_i_full_noise = stokes_q_full_noise = stokes_u_full_noise = stokes_v_full_noise = None
+    tilt_chan = None
+    onpulse_regions = None
+    stokes_i_2d = None
 
     if stokes_i.ndim == 2:
         print(f"\n  Detected 2D data with shape: {stokes_i.shape}")
@@ -512,7 +1372,19 @@ def main() -> None:
             if stokes_v is not None:
                 stokes_v = stokes_v[tuple(idx)]
             print(f"  Using data shape: {stokes_i.shape}")
+    return (freq_hz, stokes_i, stokes_q, stokes_u, stokes_v,
+            time_array, stokes_i_2d, freq_hz_unbinned, onpulse_mask, onpulse_regions,
+            off_std, time_avg_extra_regions, tilt_chan, sigma_i_chan, sigma_q_chan,
+            sigma_u_chan, sigma_v_chan, sigma_i_chan_base, sigma_q_chan_base, sigma_u_chan_base,
+            sigma_v_chan_base, stokes_i_full_noise, stokes_q_full_noise, stokes_u_full_noise, stokes_v_full_noise,
+            burn_pol_frac_err, burn_valid_mask, burn_circ_frac_err, burn_circ_valid_mask)
 
+
+def _trim_band(
+        args, parser, freq_hz, stokes_i, stokes_q,
+        stokes_u, stokes_v, stokes_i_2d, time_axis, off_std,
+        burn_pol_frac_err, burn_valid_mask, burn_circ_frac_err, burn_circ_valid_mask):
+    """Drop --exclude-edge-bins and crop to the selected frequency band."""
     if args.exclude_edge_bins > 0:
         n_freq_current = len(freq_hz)
         if (2 * args.exclude_edge_bins) >= n_freq_current:
@@ -573,841 +1445,53 @@ def main() -> None:
 
     print(f"  Frequency range: {freq_hz.min() / 1e6:.2f} - {freq_hz.max() / 1e6:.2f} MHz")
     print(f"  Number of channels: {len(freq_hz)}")
+    return (freq_hz, stokes_i, stokes_q, stokes_u, stokes_v,
+            off_std, burn_pol_frac_err, burn_valid_mask, burn_circ_frac_err, burn_circ_valid_mask)
 
-    if not args.time_series:
-        print(f"\nPerforming RM fitting using method: {args.method}")
 
-        fitter = RMFitter(freq_hz, stokes_i, stokes_q, stokes_u, stokes_v)
+def main() -> None:
+    """Entry point for the RM fitting CLI."""
+    parser = build_parser()
+    args = parser.parse_args()
+    apply_named_defaults(args, parser)
+    if args.tau is not None and args.tau_freq is None and not args.no_rm_tau:
+        parser.error("--tau needs --tau-freq, the frequency [MHz] at which tau was measured")
 
-        if args.method == "simple":
-            result = fitter._fit_rm_with_rmtools(rm_range=tuple(args.rm_range), n_rm=args.n_rm)
-            rm_peak_print = result.get("rm_clean_peak", result.get("rm_peak", np.nan))
-            rm_err = result.get("rm_clean_err", result.get("noise_estimate", 0) * 2)
-            print("\nResults (RM Synthesis - Simple Mode):")
-            print(f"  Peak RM = {rm_peak_print:.4f} +/- {rm_err:.4f} rad/m^2")
-            print(f"  SNR = {result.get('rm_peak_snr', np.nan):.2f}")
-            print(f"  Noise level = {result.get('noise_estimate', 0):.6f}")
+    (freq_hz, stokes_i, stokes_q, stokes_u, stokes_v,
+     time_array, time_axis, freq_axis, time_unit, circle_segments) = _validate_and_load(args, parser)
 
-            if not args.no_plot:
-                plot_rm_results(
-                    fitter,
-                    result,
-                    f"{args.output}_rm_results.{args.ext}",
-                    pol_frac_err=burn_pol_frac_err,
-                    valid_mask=burn_valid_mask,
-                    circ_frac_err=burn_circ_frac_err,
-                    circ_valid_mask=burn_circ_valid_mask,
-                    show_frac_panel=not args.hide_rm_frac_panel,
-                )
+    (freq_hz, stokes_i, stokes_q, stokes_u, stokes_v,
+     time_array, stokes_i_2d, freq_hz_unbinned, onpulse_mask, onpulse_regions,
+     off_std, time_avg_extra_regions, tilt_chan, sigma_i_chan, sigma_q_chan,
+     sigma_u_chan, sigma_v_chan, sigma_i_chan_base, sigma_q_chan_base, sigma_u_chan_base,
+     sigma_v_chan_base, stokes_i_full_noise, stokes_q_full_noise, stokes_u_full_noise, stokes_v_full_noise,
+     burn_pol_frac_err, burn_valid_mask, burn_circ_frac_err, burn_circ_valid_mask) = _prepare_dynamic_spectrum(
+        args, freq_hz, stokes_i, stokes_q, stokes_u, stokes_v,
+        time_array, time_axis, freq_axis)
 
-        elif args.method == "rm_synthesis":
-            result = fitter._fit_rm_with_rmtools(rm_range=tuple(args.rm_range), n_rm=args.n_rm)
-            rm_peak_print = result.get("rm_clean_peak", result.get("rm_peak", np.nan))
-            rm_err = result.get("rm_clean_err", result.get("noise_estimate", 0) * 2)
-            print("\nResults (RM Synthesis):")
-            print(f"  Peak RM = {rm_peak_print:.4f} +/- {rm_err:.4f} rad/m^2")
-            print(f"  SNR = {result.get('rm_peak_snr', np.nan):.2f}")
-            print(f"  Noise level = {result.get('noise_estimate', 0):.6f}")
+    (freq_hz, stokes_i, stokes_q, stokes_u, stokes_v,
+     off_std, burn_pol_frac_err, burn_valid_mask, burn_circ_frac_err, burn_circ_valid_mask) = _trim_band(
+        args, parser, freq_hz, stokes_i, stokes_q, stokes_u,
+        stokes_v, stokes_i_2d, time_axis, off_std, burn_pol_frac_err, burn_valid_mask,
+        burn_circ_frac_err, burn_circ_valid_mask)
 
-            if not args.no_plot:
-                plot_rm_results(
-                    fitter,
-                    result,
-                    f"{args.output}_rm_results.{args.ext}",
-                    pol_frac_err=burn_pol_frac_err,
-                    valid_mask=burn_valid_mask,
-                    circ_frac_err=burn_circ_frac_err,
-                    circ_valid_mask=burn_circ_valid_mask,
-                    show_frac_panel=not args.hide_rm_frac_panel,
-                )
-
-        elif args.method == "qu_fitting":
-            result = fitter.fit_rm_qufitting()
-            if result.get("success"):
-                print("\nResults (QU Fitting):")
-                print(f"  RM = {result['rm']:.4f} +/- {result['rm_err']:.4f} rad/m^2")
-                print(f"  Q0 = {result['q0']:.6f} +/- {result['q0_err']:.6f}")
-                print(f"  U0 = {result['u0']:.6f} +/- {result['u0_err']:.6f}")
-            else:
-                print("QU fitting failed!")
-
-        elif args.method == "rmnest":
-            rmnest_outdir = args.rmnest_outdir or f"{args.output}_rmnest"
-            rmnest_label = args.rmnest_label or args.output
-            try:
-                result = fitter.fit_rm_rmnest(
-                    gfr=args.rmnest_gfr,
-                    free_alpha=args.rmnest_free_alpha,
-                    outdir=rmnest_outdir,
-                    label=rmnest_label,
-                    sampler=args.rmnest_sampler,
-                )
-            except ImportError as exc:
-                print(f"RMNest unavailable: {exc}")
-                return
-
-            param_name = result["param_name"].upper()
-            median = result["median"]
-            low = result["low"]
-            high = result["high"]
-            print("\nResults (RMNest):")
-            print(f"  {param_name} = {median:.4f} +{high - median:.4f}/-{median - low:.4f}")
-            print(f"  Output directory: {result['rmnest_outdir']}")
-            print(f"  Bilby result: {result['rmnest_post_json']}")
-
-        if args.time_avg and not args.no_plot:
-            burn_out = f"{args.output}_burns_law.{args.ext}"
-            burn_fit = plot_burns_law_fits(
-                fitter,
-                burn_out,
-                pol_frac_err=burn_pol_frac_err,
-                valid_mask=burn_valid_mask,
-                circ_frac_err=burn_circ_frac_err,
-                circ_valid_mask=burn_circ_valid_mask,
-                turbulent_radius_pc=args.turbulent_radius_pc,
-                screen_scale_cm=args.screen_scale_cm,
-            )
-
-            if not args.no_rm_tau and args.tau is not None and args.rm is not None:
-                sigma_rm = burn_fit.get("sigma_rm") if burn_fit is not None else None
-                sigma_rm_err = burn_fit.get("sigma_rm_err") if burn_fit is not None else None
-                if sigma_rm is None or sigma_rm_err is None:
-                    print("  RM-tau correlation plot skipped: Burn-law sigma_RM fit unavailable.")
-                elif not np.isfinite(args.rm) or args.rm == 0.0:
-                    print("  RM-tau correlation plot skipped: no valid RM provided (--rm).")
-                else:
-                    try:
-                        plot_rm_tau_correlation(
-                            sigma_rm=sigma_rm,
-                            sigma_rm_err=sigma_rm_err,
-                            rm=args.rm,
-                            tau=args.tau,
-                            tau_err=args.tau_err,
-                            output_file=f"{args.output}_rm_tau.{args.ext}",
-                            name=args.tau_name,
-                            freq_mhz=args.tau_freq,
-                            ref_freq_mhz=args.ref_freq,
-                            scattering_index=args.scattering_index,
-                            scattering_index_err=args.scattering_index_err,
-                            print_table=False
-                        )
-
-                        if args.ra is not None and args.dec is not None and args.z is not None:
-                            plot_rm_tau_correlation_host_frame(
-                                sigma_rm=sigma_rm,
-                                sigma_rm_err=sigma_rm_err,
-                                rm=args.rm,
-                                rm_err=args.rm_err,
-                                tau=args.tau,
-                                tau_err=args.tau_err,
-                                ra=args.ra,
-                                dec=args.dec,
-                                z=args.z,
-                                output_file=f"{args.output}_rm_tau_host_frame.{args.ext}",
-                                name=args.tau_name,
-                                print_table=False
-                            )
-                            plot_rm_tau_correlation_host_frame(
-                                sigma_rm=sigma_rm,
-                                sigma_rm_err=sigma_rm_err,
-                                rm=args.rm,
-                                rm_err=args.rm_err,
-                                tau=args.tau,
-                                tau_err=args.tau_err,
-                                ra=args.ra,
-                                dec=args.dec,
-                                z=args.z,
-                                output_file=f"{args.output}_rm_tau_host_frame_detections.{args.ext}",
-                                name=args.tau_name,
-                                exclude_upper_limits=True,
-                                print_table=False,
-                            )
-                            plot_rm_tau_correlation_host_frame(
-                                sigma_rm=sigma_rm,
-                                sigma_rm_err=sigma_rm_err,
-                                rm=args.rm,
-                                rm_err=args.rm_err,
-                                tau=args.tau,
-                                tau_err=args.tau_err,
-                                ra=args.ra,
-                                dec=args.dec,
-                                z=args.z,
-                                output_file=f"{args.output}_rm_tau_host_frame_reliable.{args.ext}",
-                                name=args.tau_name,
-                                rm_host_sigma_min=args.rm_host_sigma_min,
-                                print_table=False,
-                            )
-                        else:
-                            print("  Host-frame RM-tau correlation plot skipped: "
-                                 "--ra/--dec/--z not available for this burst.")
-                    except Exception as exc:
-                        print(f"  RM-tau correlation plot skipped: {exc}")
-            elif not args.no_rm_tau:
-                print("  Provide --rm (measured RM, rad/m^2) and --tau (scattering timescale in ms) to auto-generate the RM-tau correlation plot.")
-
-            plot_polarisation_fraction_acf_ccf(
-                fitter,
-                f"{args.output}_frac_correlation.{args.ext}",
-            )
-
-            if args.poincare_tilt is not None:
-                if tilt_chan is None:
-                    print("  --poincare-tilt needs Stokes V and its off-pulse noise; skipping.")
-                else:
-                    if args.poincare_tilt_rm is not None:
-                        rm_tilt = float(args.poincare_tilt_rm)
-                    else:
-                        rm_tilt = float(result.get("rm_clean_peak", result.get("rm_peak", result.get(
-                            "rm", result.get("median", np.nan))))) if isinstance(result, dict) else np.nan
-                    if not np.isfinite(rm_tilt):
-                        print("  --poincare-tilt: no fitted RM available; pass --poincare-tilt-rm. Skipping.")
-                    else:
-                        if args.poincare_tilt_rm_applied != 0 and abs(rm_tilt) > 0.25 * abs(args.poincare_tilt_rm_applied):
-                            print(f"  WARNING (--poincare-tilt): the fitted RM ({rm_tilt:.1f}) is large, so the cube looks "
-                                  f"un-derotated, but --poincare-tilt-rm-applied={args.poincare_tilt_rm_applied:g} adds "
-                                  f"rotation back; the bins will be rotated by {rm_tilt + args.poincare_tilt_rm_applied:.1f}. "
-                                  "Drop --poincare-tilt-rm-applied for an un-derotated cube.")
-                        tilt_res = poincare_tilt_test(
-                            **tilt_chan, rm=rm_tilt, n_bins=args.poincare_tilt,
-                            exclude_edge_bins=args.exclude_edge_bins,
-                            rm_applied=args.poincare_tilt_rm_applied)
-                        if tilt_res is not None:
-                            print_tilt_summary(tilt_res)
-                            plot_poincare_tilt(tilt_res, f"{args.output}_poincare_tilt.{args.ext}",
-                                               lat_lim=tuple(args.pcrop_lat) if args.pcrop_lat is not None else None)
-
-            if args.poincare:
-                freq_band_ranges: Optional[List[Tuple[int, int]]] = None
-                if args.poincare_freq_bands_manual:
-                    freq_band_ranges = select_frequency_bands_manual(
-                        freq_hz / 1e6,
-                        np.nanmean(stokes_i, axis=-1) if stokes_i.ndim > 1 else stokes_i,
-                        dspec=stokes_i if stokes_i.ndim == 2 else None,
-                    )
-                elif args.poincare_freq_bands is not None or args.poincare_freq_bands_snr is not None:
-                    if args.poincare_freq_bands_snr is not None:
-                        n_bands = args.poincare_freq_bands_snr
-                        n_common = len(freq_hz)
-                        if sigma_i_chan is not None:
-                            n_common = min(n_common, len(sigma_i_chan))
-                        n_common = min(n_common, len(stokes_i))
-                        freq_mhz_common = (freq_hz[:n_common] / 1e6) if n_common > 0 else freq_hz / 1e6
-                        stokes_i_common = stokes_i[:n_common] if n_common > 0 else stokes_i
-                        if sigma_i_chan is not None:
-                            sigma_i_common = sigma_i_chan[:n_common] if n_common > 0 else sigma_i_chan
-                            snr_weights = np.where(
-                                np.isfinite(sigma_i_common),
-                                np.abs(stokes_i_common) / (sigma_i_common + 1e-10),
-                                0.0,
-                            )
-                        else:
-                            snr_weights = np.abs(stokes_i_common)
-                        freq_band_ranges = split_frequency_bands_equal_snr(
-                            freq_mhz_common,
-                            snr_weights,
-                            n_bands,
-                            min_channels=args.poincare_freq_bands_min_channels,
-                        )
-                    else:
-                        freq_band_ranges = split_frequency_bands_equal(
-                            freq_hz / 1e6,
-                            args.poincare_freq_bands,
-                        )
-                    if freq_band_ranges is not None and len(freq_band_ranges) == 0:
-                        freq_band_ranges = None
-
-                plot_poincare_sphere_frequency(
-                    freq_hz,
-                    stokes_i,
-                    stokes_q,
-                    stokes_u,
-                    stokes_v,
-                    f"{args.output}_poincare_frequency.{args.ext}",
-                    sigma_i=sigma_i_chan,
-                    sigma_q=sigma_q_chan,
-                    sigma_u=sigma_u_chan,
-                    sigma_v=sigma_v_chan,
-                    snr_threshold=2.0,
-                    exclude_edge_bins=args.exclude_edge_bins,
-                    interactive=args.poincare_interactive,
-                    force_surface=args.poincare_surface,
-                    circle_fit_mode=args.poincare_circle_fit,
-                    circle_fit_segments=circle_segments,
-                )
-
-                if args.poincare_projections:
-                    proj_tag = str(args.poincare_projections).lower()
-                    plot_poincare_projections_frequency(
-                        freq_hz,
-                        stokes_i,
-                        stokes_q,
-                        stokes_u,
-                        stokes_v,
-                        f"{args.output}_poincare_projections_{proj_tag}.{args.ext}",
-                        projection_type=args.poincare_projections,
-                        sigma_i=sigma_i_chan,
-                        sigma_q=sigma_q_chan,
-                        sigma_u=sigma_u_chan,
-                        sigma_v=sigma_v_chan,
-                        snr_threshold=2.0,
-                        exclude_edge_bins=args.exclude_edge_bins,
-                        force_surface=args.poincare_surface,
-                        circle_fit_mode=args.poincare_circle_fit,
-                        circle_fit_segments=circle_segments,
-                        center=tuple(args.poincare_proj_center)
-                        if args.poincare_proj_center is not None
-                        else None,
-                        pcrop=args.pcrop,
-                        pcrop_lat=tuple(args.pcrop_lat)
-                        if args.pcrop_lat is not None else None,
-                        pcrop_lon=tuple(args.pcrop_lon)
-                        if args.pcrop_lon is not None else None,
-                    )
-
-                if freq_band_ranges is not None:
-                    for band_idx, (start_idx, stop_idx) in enumerate(freq_band_ranges, start=1):
-                        band_slice = slice(start_idx, stop_idx)
-                        band_tag = f"band{band_idx:02d}"
-                        plot_poincare_sphere_frequency(
-                            freq_hz[band_slice],
-                            stokes_i[band_slice],
-                            stokes_q[band_slice],
-                            stokes_u[band_slice],
-                            stokes_v[band_slice] if stokes_v is not None else None,
-                            f"{args.output}_poincare_frequency_{band_tag}.{args.ext}",
-                            sigma_i=sigma_i_chan[band_slice] if sigma_i_chan is not None else None,
-                            sigma_q=sigma_q_chan[band_slice] if sigma_q_chan is not None else None,
-                            sigma_u=sigma_u_chan[band_slice] if sigma_u_chan is not None else None,
-                            sigma_v=sigma_v_chan[band_slice] if sigma_v_chan is not None else None,
-                            snr_threshold=2.0,
-                            exclude_edge_bins=args.exclude_edge_bins,
-                            interactive=args.poincare_interactive,
-                            force_surface=args.poincare_surface,
-                            circle_fit_mode=args.poincare_circle_fit,
-                            circle_fit_segments=circle_segments,
-                        )
-
-                        if args.poincare_projections:
-                            proj_tag = str(args.poincare_projections).lower()
-                            plot_poincare_projections_frequency(
-                                freq_hz[band_slice],
-                                stokes_i[band_slice],
-                                stokes_q[band_slice],
-                                stokes_u[band_slice],
-                                stokes_v[band_slice] if stokes_v is not None else None,
-                                f"{args.output}_poincare_projections_{proj_tag}_{band_tag}.{args.ext}",
-                                projection_type=args.poincare_projections,
-                                sigma_i=sigma_i_chan[band_slice] if sigma_i_chan is not None else None,
-                                sigma_q=sigma_q_chan[band_slice] if sigma_q_chan is not None else None,
-                                sigma_u=sigma_u_chan[band_slice] if sigma_u_chan is not None else None,
-                                sigma_v=sigma_v_chan[band_slice] if sigma_v_chan is not None else None,
-                                snr_threshold=2.0,
-                                exclude_edge_bins=args.exclude_edge_bins,
-                                force_surface=args.poincare_surface,
-                                circle_fit_mode=args.poincare_circle_fit,
-                                circle_fit_segments=circle_segments,
-                                center=tuple(args.poincare_proj_center)
-                                if args.poincare_proj_center is not None
-                                else None,
-                        pcrop=args.pcrop,
-                        pcrop_lat=tuple(args.pcrop_lat)
-                        if args.pcrop_lat is not None else None,
-                        pcrop_lon=tuple(args.pcrop_lon)
-                        if args.pcrop_lon is not None else None,
-                    )
-
-        if args.time_avg and len(time_avg_extra_regions) > 0 and stokes_i is not None:
-            for i_extra, (pk_start, pk_end) in enumerate(time_avg_extra_regions, start=2):
-                print(f"\nProcessing additional selected peak {i_extra}: bins {pk_start} to {pk_end}")
-                n_time_pk = max(1, pk_end - pk_start + 1)
-
-                stokes_i_pk = np.mean(stokes_i_full_noise[:, pk_start : pk_end + 1], axis=1)
-                stokes_q_pk = np.mean(stokes_q_full_noise[:, pk_start : pk_end + 1], axis=1)
-                stokes_u_pk = np.mean(stokes_u_full_noise[:, pk_start : pk_end + 1], axis=1)
-                stokes_v_pk = np.mean(stokes_v_full_noise[:, pk_start : pk_end + 1], axis=1) if stokes_v is not None else None
-
-                freq_pk = (
-                    freq_hz_unbinned.copy()
-                    if freq_hz_unbinned is not None
-                    else np.asarray(freq_hz, dtype=float).copy()
-                )
-                sigma_i_pk = sigma_i_chan_base.copy() / np.sqrt(n_time_pk)
-                sigma_q_pk = sigma_q_chan_base.copy() / np.sqrt(n_time_pk)
-                sigma_u_pk = sigma_u_chan_base.copy() / np.sqrt(n_time_pk)
-                sigma_v_pk = (
-                    sigma_v_chan_base.copy() / np.sqrt(n_time_pk)
-                    if sigma_v_chan_base is not None
-                    else None
-                )
-
-                n_freq_pk = len(freq_pk)
-                if args.freq_bins is not None and args.freq_bins > 0 and args.freq_bins < n_freq_pk:
-                    n_freq_bins_actual = min(args.freq_bins, n_freq_pk)
-                    freq_bin_size = int(np.ceil(n_freq_pk / n_freq_bins_actual))
-                    n_freq_bins_actual = (n_freq_pk + freq_bin_size - 1) // freq_bin_size
-
-                    freq_b = np.zeros(n_freq_bins_actual)
-                    i_b = np.zeros(n_freq_bins_actual)
-                    q_b = np.zeros(n_freq_bins_actual)
-                    u_b = np.zeros(n_freq_bins_actual)
-                    v_b = np.zeros(n_freq_bins_actual) if stokes_v_pk is not None else None
-                    si_b = np.zeros(n_freq_bins_actual)
-                    sq_b = np.zeros(n_freq_bins_actual)
-                    su_b = np.zeros(n_freq_bins_actual)
-                    sv_b = np.zeros(n_freq_bins_actual) if sigma_v_pk is not None else None
-
-                    for i_bin in range(n_freq_bins_actual):
-                        bin_start = i_bin * freq_bin_size
-                        bin_end = min((i_bin + 1) * freq_bin_size, n_freq_pk)
-                        if bin_end <= bin_start:
-                            continue
-                        n_chan_bin = max(1, bin_end - bin_start)
-                        freq_b[i_bin] = np.mean(freq_pk[bin_start:bin_end])
-                        i_b[i_bin] = np.mean(stokes_i_pk[bin_start:bin_end])
-                        q_b[i_bin] = np.mean(stokes_q_pk[bin_start:bin_end])
-                        u_b[i_bin] = np.mean(stokes_u_pk[bin_start:bin_end])
-                        if stokes_v_pk is not None:
-                            v_b[i_bin] = np.mean(stokes_v_pk[bin_start:bin_end])
-                        si_b[i_bin] = np.sqrt(np.sum(sigma_i_pk[bin_start:bin_end] ** 2)) / n_chan_bin
-                        sq_b[i_bin] = np.sqrt(np.sum(sigma_q_pk[bin_start:bin_end] ** 2)) / n_chan_bin
-                        su_b[i_bin] = np.sqrt(np.sum(sigma_u_pk[bin_start:bin_end] ** 2)) / n_chan_bin
-                        if sigma_v_pk is not None:
-                            sv_b[i_bin] = (
-                                np.sqrt(np.sum(sigma_v_pk[bin_start:bin_end] ** 2)) / n_chan_bin
-                            )
-
-                    freq_pk = freq_b
-                    stokes_i_pk = i_b
-                    stokes_q_pk = q_b
-                    stokes_u_pk = u_b
-                    if stokes_v_pk is not None:
-                        stokes_v_pk = v_b
-                    sigma_i_pk = si_b
-                    sigma_q_pk = sq_b
-                    sigma_u_pk = su_b
-                    sigma_v_pk = sv_b
-
-                if args.exclude_edge_bins > 0:
-                    n_freq_pk_cur = len(freq_pk)
-                    if (2 * args.exclude_edge_bins) >= n_freq_pk_cur:
-                        print(
-                            f"  Skipping peak {i_extra}: --exclude-edge-bins={args.exclude_edge_bins} "
-                            f"would remove all channels (n_freq={n_freq_pk_cur})."
-                        )
-                        continue
-                    trim_slice_pk = slice(args.exclude_edge_bins, n_freq_pk_cur - args.exclude_edge_bins)
-                    freq_pk = np.asarray(freq_pk, dtype=float)[trim_slice_pk]
-                    stokes_i_pk = np.asarray(stokes_i_pk, dtype=float)[trim_slice_pk]
-                    stokes_q_pk = np.asarray(stokes_q_pk, dtype=float)[trim_slice_pk]
-                    stokes_u_pk = np.asarray(stokes_u_pk, dtype=float)[trim_slice_pk]
-                    if stokes_v_pk is not None:
-                        stokes_v_pk = np.asarray(stokes_v_pk, dtype=float)[trim_slice_pk]
-                    sigma_i_pk = np.asarray(sigma_i_pk, dtype=float)[trim_slice_pk]
-                    sigma_q_pk = np.asarray(sigma_q_pk, dtype=float)[trim_slice_pk]
-                    sigma_u_pk = np.asarray(sigma_u_pk, dtype=float)[trim_slice_pk]
-                    if sigma_v_pk is not None:
-                        sigma_v_pk = np.asarray(sigma_v_pk, dtype=float)[trim_slice_pk]
-
-                if args.freq_band_mhz is not None or args.freq_band_indices is not None or args.manual_freq_bands:
-                    freq_band_pk = _resolve_freq_band_idx(args, freq_pk, stokes_i_pk, dspec=stokes_i_pk if stokes_i_pk.ndim == 2 else None)
-                    if freq_band_pk is not None:
-                        freq_pk = freq_pk[freq_band_pk]
-                        stokes_i_pk = stokes_i_pk[freq_band_pk]
-                        stokes_q_pk = stokes_q_pk[freq_band_pk]
-                        stokes_u_pk = stokes_u_pk[freq_band_pk]
-                        if stokes_v_pk is not None:
-                            stokes_v_pk = stokes_v_pk[freq_band_pk]
-                        sigma_i_pk = sigma_i_pk[freq_band_pk]
-                        sigma_q_pk = sigma_q_pk[freq_band_pk]
-                        sigma_u_pk = sigma_u_pk[freq_band_pk]
-                        if sigma_v_pk is not None:
-                            sigma_v_pk = sigma_v_pk[freq_band_pk]
-                        print(
-                            f"    Cropped peak {i_extra} to frequency band: "
-                            f"{freq_pk.min() / 1e6:.2f} - {freq_pk.max() / 1e6:.2f} MHz "
-                            f"({len(freq_pk)} channels)"
-                        )
-
-                l_pk, sigma_l_pk, l_det_pk = debiased_linear_from_qu(
-                    stokes_q_pk, stokes_u_pk, sigma_q_pk, sigma_u_pk,
-                )
-                l_pk[~l_det_pk] = 0.0
-                burn_err_pk = np.sqrt(
-                    (sigma_l_pk / (stokes_i_pk + 1e-10)) ** 2
-                    + ((l_pk * sigma_i_pk) / ((stokes_i_pk + 1e-10) ** 2)) ** 2
-                )
-                burn_mask_pk = stokes_i_snr_mask(stokes_i_pk, sigma_i_pk, threshold=2.0)
-                burn_err_pk[~burn_mask_pk] = np.nan
-                burn_err_pk = np.where(
-                    np.isfinite(burn_err_pk) & (burn_err_pk > 0), burn_err_pk, np.nan
-                )
-                burn_circ_err_pk = None
-                if stokes_v_pk is not None and sigma_v_pk is not None:
-                    burn_circ_err_pk = np.sqrt(
-                        (sigma_v_pk / (stokes_i_pk + 1e-10)) ** 2
-                        + ((np.abs(stokes_v_pk) * sigma_i_pk) / ((stokes_i_pk + 1e-10) ** 2)) ** 2
-                    )
-                    burn_circ_err_pk[~burn_mask_pk] = np.nan
-                    burn_circ_err_pk = np.where(
-                        np.isfinite(burn_circ_err_pk) & (burn_circ_err_pk > 0),
-                        burn_circ_err_pk,
-                        np.nan,
-                    )
-
-                fitter_pk = RMFitter(freq_pk, stokes_i_pk, stokes_q_pk, stokes_u_pk, stokes_v_pk)
-                output_prefix_pk = f"{args.output}_peak{i_extra}"
-
-                if args.method in ["simple", "rm_synthesis"]:
-                    result_pk = fitter_pk._fit_rm_with_rmtools(
-                        rm_range=tuple(args.rm_range), n_rm=args.n_rm
-                    )
-                    rm_peak_pk = result_pk.get("rm_clean_peak", result_pk.get("rm_peak", np.nan))
-                    rm_err_pk = result_pk.get("rm_clean_err", result_pk.get("noise_estimate", 0) * 2)
-                    print(f"  Peak RM = {rm_peak_pk:.4f} +/- {rm_err_pk:.4f} rad/m^2")
-                    print(f"  SNR = {result_pk.get('rm_peak_snr', np.nan):.2f}")
-
-                    if not args.no_plot:
-                        plot_rm_results(
-                            fitter_pk,
-                            result_pk,
-                            f"{output_prefix_pk}_rm_results.{args.ext}",
-                            pol_frac_err=burn_err_pk,
-                            valid_mask=burn_mask_pk,
-                            circ_frac_err=burn_circ_err_pk,
-                            circ_valid_mask=burn_mask_pk,
-                            show_frac_panel=not args.hide_rm_frac_panel,
-                        )
-                        plot_burns_law_fits(
-                            fitter_pk,
-                            f"{output_prefix_pk}_burns_law.{args.ext}",
-                            pol_frac_err=burn_err_pk,
-                            valid_mask=burn_mask_pk,
-                            circ_frac_err=burn_circ_err_pk,
-                            circ_valid_mask=burn_mask_pk,
-                            turbulent_radius_pc=args.turbulent_radius_pc,
-                            screen_scale_cm=args.screen_scale_cm,
-                        )
-                elif args.method == "qu_fitting":
-                    result_pk = fitter_pk.fit_rm_qufitting()
-                    if result_pk.get("success"):
-                        print(f"  RM = {result_pk['rm']:.4f} +/- {result_pk['rm_err']:.4f} rad/m^2")
-                        if not args.no_plot:
-                            plot_burns_law_fits(
-                                fitter_pk,
-                                f"{output_prefix_pk}_burns_law.{args.ext}",
-                                pol_frac_err=burn_err_pk,
-                                valid_mask=burn_mask_pk,
-                                circ_frac_err=burn_circ_err_pk,
-                                circ_valid_mask=burn_mask_pk,
-                                turbulent_radius_pc=args.turbulent_radius_pc,
-                                screen_scale_cm=args.screen_scale_cm,
-                            )
-                elif args.method == "rmnest":
-                    outdir_pk = (args.rmnest_outdir or f"{args.output}_rmnest") + f"_peak{i_extra}"
-                    label_pk = (args.rmnest_label or args.output) + f"_peak{i_extra}"
-                    try:
-                        result_pk = fitter_pk.fit_rm_rmnest(
-                            gfr=args.rmnest_gfr,
-                            free_alpha=args.rmnest_free_alpha,
-                            outdir=outdir_pk,
-                            label=label_pk,
-                            sampler=args.rmnest_sampler,
-                        )
-                        print(f"  RMNest output directory: {result_pk['rmnest_outdir']}")
-                    except ImportError as exc:
-                        print(f"  RMNest unavailable for peak {i_extra}: {exc}")
-# TIME SERIES MODE
+    if args.time_series:
+        ok = _run_time_series(
+            args, circle_segments, freq_hz, stokes_i,
+            stokes_q, stokes_u, stokes_v, time_array,
+            time_axis, time_unit, onpulse_mask, onpulse_regions,
+            off_std)
     else:
-        if stokes_i.ndim != 2:
-            print("\nError: Time series mode requires 2D data arrays.")
-            return
-
-        if args.method == "rmnest":
-            print("\nNote: RMNest time-series fitting can be slow. Outputs will be written per time bin.")
-
-        print(f"\nProcessing time series data: {stokes_i.shape[time_axis]} time samples")
-        print(f"Using method: {args.method}")
-        print("This may take a while...")
-
-        full_time_series_data = {
-            "time": time_array if time_array is not None else np.arange(stokes_i.shape[time_axis]),
-            "I": stokes_i,
-            "Q": stokes_q,
-            "U": stokes_u,
-        }
-        if stokes_v is not None:
-            full_time_series_data["V"] = stokes_v
-
-        ts_regions: List[Tuple[int, int]] = []
-        if onpulse_regions is not None and len(onpulse_regions) > 0:
-            ts_regions = onpulse_regions
-        elif onpulse_mask is not None:
-            ts_regions = [onpulse_mask]
-        else:
-            n_time = stokes_i.shape[time_axis]
-            ts_regions = [(0, n_time - 1)]
-
-        if onpulse_mask is not None:
-            m_start, m_end = onpulse_mask
-            if time_axis == 0:
-                plot_ts_data = {
-                    "time": (time_array if time_array is not None else np.arange(stokes_i.shape[time_axis]))[m_start:m_end + 1],
-                    "I": stokes_i[m_start:m_end + 1, :],
-                    "Q": stokes_q[m_start:m_end + 1, :],
-                    "U": stokes_u[m_start:m_end + 1, :],
-                }
-                if stokes_v is not None:
-                    plot_ts_data["V"] = stokes_v[m_start:m_end + 1, :]
-            else:
-                plot_ts_data = {
-                    "time": (time_array if time_array is not None else np.arange(stokes_i.shape[time_axis]))[m_start:m_end + 1],
-                    "I": stokes_i[:, m_start:m_end + 1],
-                    "Q": stokes_q[:, m_start:m_end + 1],
-                    "U": stokes_u[:, m_start:m_end + 1],
-                }
-                if stokes_v is not None:
-                    plot_ts_data["V"] = stokes_v[:, m_start:m_end + 1]
-        else:
-            plot_ts_data = full_time_series_data
-
-        all_rm_results: List[Dict] = []
-
-        for region_idx, (r_start, r_end) in enumerate(ts_regions):
-            print(f"\n  --- Fitting region {region_idx + 1}: time bins {r_start} to {r_end} ---")
-
-            if time_axis == 0:
-                region_data = {
-                    "time": (time_array if time_array is not None else np.arange(stokes_i.shape[time_axis]))[r_start:r_end + 1],
-                    "I": stokes_i[r_start:r_end + 1, :],
-                    "Q": stokes_q[r_start:r_end + 1, :],
-                    "U": stokes_u[r_start:r_end + 1, :],
-                }
-                if stokes_v is not None:
-                    region_data["V"] = stokes_v[r_start:r_end + 1, :]
-            else:
-                region_data = {
-                    "time": (time_array if time_array is not None else np.arange(stokes_i.shape[time_axis]))[r_start:r_end + 1],
-                    "I": stokes_i[:, r_start:r_end + 1],
-                    "Q": stokes_q[:, r_start:r_end + 1],
-                    "U": stokes_u[:, r_start:r_end + 1],
-                }
-                if stokes_v is not None:
-                    region_data["V"] = stokes_v[:, r_start:r_end + 1]
-
-            rm_result = fit_rm_time_series(
-                freq_hz,
-                region_data,
-                method=args.method,
-                rm_range=tuple(args.rm_range),
-                n_rm=args.n_rm,
-                rmnest_gfr=args.rmnest_gfr,
-                rmnest_free_alpha=args.rmnest_free_alpha,
-                rmnest_outdir=args.rmnest_outdir or f"{args.output}_rmnest_ts",
-                rmnest_label=args.rmnest_label or args.output,
-                rmnest_sampler=args.rmnest_sampler,
-                n_time_bins=args.time_bins,
-                exclude_edge_bins=0,
-                noise_fraction=args.offpulse,
-                offpulse_std=off_std,
-                jackknife_k=args.jackknife,
-            )
-
-            l_weights_region = None
-            if "L_frac_bin" in rm_result:
-                l_weights_region = np.asarray(rm_result["L_frac_bin"], dtype=float) ** 2
-            rm_diag_region = time_series_sigma_rm_diagnostic(rm_result["rm"], weights=l_weights_region)
-
-            print(f"    RM bins used = {rm_diag_region['n_valid']}/{rm_diag_region['n_total']}")
-            print(f"    Mean RM = {rm_diag_region['rm_mean']:.4f} rad/m^2")
-            print(f"    std_RM(time) = {rm_diag_region['std_rm_time']:.4f} rad/m^2")
-            if np.isfinite(rm_diag_region["weighted_std_rm_time"]):
-                print(f"    Weighted Mean RM (L^2) = {rm_diag_region['weighted_rm_mean']:.4f} rad/m^2")
-                print(f"    Weighted std_RM(time) (L^2) = {rm_diag_region['weighted_std_rm_time']:.4f} rad/m^2")
-            print(f"    Min RM = {rm_diag_region['rm_min']:.4f} rad/m^2")
-            print(f"    Max RM = {rm_diag_region['rm_max']:.4f} rad/m^2")
-
-            if "rm_err" in rm_result and np.any(np.isfinite(rm_result["rm_err"])):
-                print(f"    Mean RM err = {np.nanmean(rm_result['rm_err']):.4f} rad/m^2")
-
-            if "snr" in rm_result and np.any(rm_result["snr"] > 0):
-                print(f"    Mean SNR = {np.nanmean(rm_result['snr']):.2f}")
-
-            if "pa_deg" in rm_result:
-                print(f"    Mean PA = {np.nanmean(rm_result['pa_deg']):.2f} deg")
-                print(f"    Mean EA = {np.nanmean(rm_result['ea_deg']):.2f} deg")
-
-            all_rm_results.append(rm_result)
-
-        rm_results = {}
-        _concat_keys = ['time', 'rm', 'rm_err', 'snr', 'pa_deg', 'ea_deg',
-                        'pa_err', 'ea_err', 'i_snr', 'pol_angle_0',
-                        'pol_angle_ref', 'P_frac_bin', 'L_frac_bin',
-                        'V_frac_bin', 'q_bin', 'u_bin', 'v_bin',
-                        'time_bin_start', 'time_bin_end',
-                        'pa_corr_deg', 'pa_corr_err_deg', 'pa_corr_err_radiometer_deg',
-                        'pa_corr_rm_err_deg', 'pa_corr_dpsi_drm_deg', 'l_corr_frac',
-                        'q_corr_bin', 'u_corr_bin',
-                        'pa_corr_full', 'l_corr_full', 'rm_corr', 'rm_corr_err', 'time_full']
-        for key in _concat_keys:
-            parts = [r[key] for r in all_rm_results if key in r]
-            if parts:
-                rm_results[key] = np.concatenate(parts, axis=0)
-            else:
-                rm_results[key] = np.array([])
-        rm_results['is_binned'] = any(
-            r.get('is_binned', False) for r in all_rm_results
-        )
-
-        l_weights = None
-        if "L_frac_bin" in rm_results and len(rm_results["L_frac_bin"]) > 0:
-            l_weights = np.asarray(rm_results["L_frac_bin"], dtype=float) ** 2
-        rm_diag = time_series_sigma_rm_diagnostic(rm_results["rm"], weights=l_weights)
-
-        print("\nCombined Time Series Results:")
-        print(f"  RM bins used = {rm_diag['n_valid']}/{rm_diag['n_total']}")
-        print(f"  Mean RM = {rm_diag['rm_mean']:.4f} rad/m^2")
-        print(f"  std_RM(time) = {rm_diag['std_rm_time']:.4f} rad/m^2")
-        if np.isfinite(rm_diag["weighted_std_rm_time"]):
-            print(
-                f"  Weighted Mean RM (L^2) = {rm_diag['weighted_rm_mean']:.4f} rad/m^2"
-            )
-            print(
-                f"  Weighted std_RM(time) (L^2) = {rm_diag['weighted_std_rm_time']:.4f} rad/m^2"
-            )
-        print(f"  Min RM = {rm_diag['rm_min']:.4f} rad/m^2")
-        print(f"  Max RM = {rm_diag['rm_max']:.4f} rad/m^2")
-
-        if "rm_err" in rm_results and np.any(np.isfinite(rm_results["rm_err"])):
-            print(f"  Mean RM err = {np.nanmean(rm_results['rm_err']):.4f} rad/m^2")
-
-        if "snr" in rm_results and np.any(rm_results["snr"] > 0):
-            print(f"  Mean SNR = {np.nanmean(rm_results['snr']):.2f}")
-
-        if "pa_deg" in rm_results:
-            print(f"  Mean PA = {np.nanmean(rm_results['pa_deg']):.2f} deg")
-            print(f"  Mean EA = {np.nanmean(rm_results['ea_deg']):.2f} deg")
-
-        if "rm_corr" in rm_results:
-            rm_corr_valid = rm_results["rm_corr"][np.isfinite(rm_results["rm_corr"])]
-            if len(rm_corr_valid) > 0:
-                print(f"  Mean RM (corrected) = {np.nanmean(rm_corr_valid):.4f} rad/m^2")
-                print(f"  std RM (corrected)  = {np.nanstd(rm_corr_valid):.4f} rad/m^2")
-
-        if not args.no_plot:
-            if args.separate_peaks:
-                if time_axis == 0:
-                    if onpulse_mask is not None:
-                        start_idx, end_idx = onpulse_mask
-                        full_time_profile = np.zeros(end_idx - start_idx + 1)
-                        if plot_ts_data["I"].ndim == 2:
-                            full_time_profile = np.sum(plot_ts_data["I"], axis=1)
-                    else:
-                        full_time_profile = (
-                            np.sum(plot_ts_data["I"], axis=1)
-                            if plot_ts_data["I"].ndim == 2
-                            else None
-                        )
-                else:
-                    if onpulse_mask is not None:
-                        start_idx, end_idx = onpulse_mask
-                        full_time_profile = np.zeros(end_idx - start_idx + 1)
-                        if plot_ts_data["I"].ndim == 2:
-                            full_time_profile = np.sum(plot_ts_data["I"], axis=0)
-                    else:
-                        full_time_profile = (
-                            np.sum(plot_ts_data["I"], axis=0)
-                            if plot_ts_data["I"].ndim == 2
-                            else None
-                        )
-            else:
-                full_time_profile = None
-
-            plot_rm_time_series(
-                rm_results["time"],
-                rm_results,
-                f"{args.output}_time_series.{args.ext}",
-                time_profile=full_time_profile,
-                separate_peaks=args.separate_peaks,
-                min_gap_bins=args.min_gap_bins,
-                min_peak_bins=args.min_peak_bins,
-                max_merge_gap=args.max_merge_gap,
-                time_series_data=full_time_series_data,
-                freq_hz=freq_hz,
-                n_rm_bins=args.time_bins if args.time_bins and args.time_bins > 0 else None,
-                pa_scrunch=args.pa_scrunch,
-                noise_fraction=args.offpulse,
-                offpulse_std=off_std,
-                full_time_series=full_time_series_data.get('time') if 'time' in full_time_series_data else None,
-                peak_mask_bounds=onpulse_regions,
-                show_full_time=args.full_time,
-                show_legends=args.legends,
-                rm_fit_start_ms=args.rm_fit_start,
-            )
-
-            if args.derotate_plot:
-                full_res_time = rm_results.get('time_full')
-                plot_rm_corrected_time_series(
-                    rm_results["time"],
-                    rm_results,
-                    f"{args.output}_corrected_time_series.{args.ext}",
-                    time_series_data=full_time_series_data,
-                    full_res_time=full_res_time,
-                    pa_scrunch=args.pa_scrunch,
-                    show_full_time=args.full_time,
-                    show_legends=args.legends,
-                )
-
-            if args.poincare:
-                pt_bins = args.time_bins if args.time_bins and args.time_bins > 0 else None
-                if args.poincare_subbands and args.poincare_subbands > 1:
-                    plot_poincare_sphere_subbands(
-                        plot_ts_data,
-                        freq_hz,
-                        f"{args.output}_poincare.{args.ext}",
-                        n_subbands=args.poincare_subbands,
-                        n_time_bins=pt_bins,
-                        noise_fraction=args.offpulse,
-                        time_unit=time_unit,
-                        interactive=args.poincare_interactive,
-                        force_surface=args.poincare_surface,
-                        offpulse_std=full_time_series_data,
-                        rm_results=rm_results,
-                        circle_fit_mode=args.poincare_circle_fit,
-                        circle_fit_segments=circle_segments,
-                    )
-                else:
-                    plot_poincare_sphere(
-                        plot_ts_data,
-                        f"{args.output}_poincare.{args.ext}",
-                        n_time_bins=pt_bins,
-                        noise_fraction=args.offpulse,
-                        time_unit=time_unit,
-                        interactive=args.poincare_interactive,
-                        force_surface=args.poincare_surface,
-                        rm_results=rm_results,
-                        offpulse_std=full_time_series_data,
-                        circle_fit_mode=args.poincare_circle_fit,
-                        circle_fit_segments=circle_segments,
-                    )
-                if args.poincare_projections:
-                    proj_tag = str(args.poincare_projections).lower()
-                    plot_poincare_projections(
-                        plot_ts_data,
-                        f"{args.output}_poincare_projections_{proj_tag}.{args.ext}",
-                        projection_type=args.poincare_projections,
-                        n_time_bins=pt_bins,
-                        noise_fraction=args.offpulse,
-                        time_unit=time_unit,
-                        force_surface=args.poincare_surface,
-                        rm_results=rm_results,
-                        offpulse_std=full_time_series_data,
-                        circle_fit_mode=args.poincare_circle_fit,
-                        circle_fit_segments=circle_segments,
-                        center=tuple(args.poincare_proj_center)
-                        if args.poincare_proj_center is not None
-                        else None,
-                        pcrop=args.pcrop,
-                    )
+        ok = _run_time_averaged(
+            args, circle_segments, freq_hz, freq_hz_unbinned,
+            stokes_i, stokes_q, stokes_u, stokes_v,
+            sigma_i_chan, sigma_q_chan, sigma_u_chan, sigma_v_chan,
+            sigma_i_chan_base, sigma_q_chan_base, sigma_u_chan_base, sigma_v_chan_base,
+            stokes_i_full_noise, stokes_q_full_noise, stokes_u_full_noise, stokes_v_full_noise,
+            burn_pol_frac_err, burn_valid_mask, burn_circ_frac_err, burn_circ_valid_mask,
+            tilt_chan, time_avg_extra_regions)
+    if not ok:
+        return
 
     print("\n" + "=" * 60)
     print("RM fitting completed successfully!")
