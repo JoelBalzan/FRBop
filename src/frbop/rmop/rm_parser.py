@@ -5,7 +5,7 @@ import argparse
 from frbop.utils.cli_args import (add_axes, add_jackknife, add_offpulse_fraction, add_output,
                                   add_peak_selection, add_rm_grid, add_stokes_inputs, add_tscrunch)
 
-from .rm_tau.rm_tau_correlation import DEFAULT_RM_HOST_SIGMA_MIN
+from .rm_tau.host_frame import DEFAULT_RM_HOST_SIGMA_MIN
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -37,7 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Input data
     inp = add_stokes_inputs(parser)
-    add_axes(inp, freq_help="Frequency file [MHz or Hz] (.npy or .txt)", time_help="Time file (.npy or .txt)")
+    add_axes(inp, freq_help="Frequency file [MHz] (.npy or .txt; not needed for a *_stokes.npz archive)",
+             time_help="Time file [ms] (.npy or .txt; not needed for a *_stokes.npz archive)")
 
     # Data layout and processing
     parser.add_argument("--time-series", action="store_true", help="Process as time series data")

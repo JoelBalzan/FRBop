@@ -411,52 +411,6 @@ def correct_to_host_frame(
 	)
 
 
-def correct_sample(
-	sources: List[Dict],
-	skymaps: SpiceRacsSkymaps,
-	scatter_warn_threshold: float = DEFAULT_SCATTER_WARN_THRESHOLD,
-) -> List[GalacticRMResult]:
-	"""
-	Apply correct_to_host_frame across a list of source dictionaries.
-	"""
-	results: List[GalacticRMResult] = []
-
-	for src in sources:
-		missing = [
-			k
-			for k in ("ra", "dec", "z", "rm")
-			if src.get(k) is None
-		]
-
-		if missing:
-			print(
-				f"  skipping {src.get('name', '?')}: "
-				f"missing {missing}"
-			)
-			continue
-
-		try:
-			result = correct_to_host_frame(
-				name=src["name"],
-				ra_deg=src["ra"],
-				dec_deg=src["dec"],
-				z=src["z"],
-				rm_obs=src["rm"],
-				rm_obs_err=src.get("rm_err"),
-				skymaps=skymaps,
-				scatter_warn_threshold=scatter_warn_threshold,
-			)
-		except Exception as exc:
-			print(
-				f"  skipping {src.get('name', '?')}: {exc}"
-			)
-			continue
-
-		results.append(result)
-
-	return results
-
-
 # ---------------------------------------------------------------------------
 # Dict-schema correction helpers for rm_tau_correlation.py
 # ---------------------------------------------------------------------------

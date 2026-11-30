@@ -7,7 +7,6 @@ import numpy as np
 from frbop.scop.acf import autocorr
 from frbop.scop.fit_utils import build_fit_diagnostics, fit_with_restarts
 from frbop.scop.models import lorentzian
-from frbop.utils.peaks import select_frequency_bands_manual  # noqa: F401  (re-exported)
 
 
 def convert_mhz_to_frequency_indices(freq_axis: np.ndarray, mhz_values: list[float], N: int) -> list[tuple[int, int]]:

@@ -11,8 +11,8 @@ from frbop.utils.windows import find_burst_window
 from frbop.scop.models import scattered_gaussian
 from frbop.scop.plotting import (plot_pa_joint_fit, plot_pa_summary,
                                  plot_subband_diagnostic,
-                                 plot_subband_diagnostic_pa, plot_subband_pa,
-                                 subband_pa_joint_fit)
+                                 plot_subband_diagnostic_pa, plot_subband_pa)
+from frbop.scop.pa_joint import subband_pa_joint_fit
 from frbop.scop.scattering_index import fit_scattering_index_from_frequencies
 from frbop.utils.peaks import (parse_peak_index_pairs,
                                split_frequency_bands_equal,

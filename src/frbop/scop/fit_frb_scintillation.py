@@ -16,8 +16,7 @@ from frbop.utils.stokes_io import load_dspec_with_axes
 from frbop.scop.acf import autocorr
 from frbop.scop.band_analysis import (convert_mhz_to_frequency_indices,
                                       fit_scintillation_band_power_law,
-                                      measure_scintillation_bands,
-                                      select_frequency_bands_manual)
+                                      measure_scintillation_bands)
 from frbop.scop.fit_utils import (_decode_lorentzian_components,
                                   build_fit_diagnostics, fit_with_restarts)
 from frbop.utils.cli_args import (add_axes, add_band_split, add_burst_gating, add_offpulse_fraction,
@@ -33,14 +32,15 @@ from frbop.scop.ne2025 import (estimate_lg_kpc_from_ne2025,
 from frbop.scop.physics import (estimate_ds_kpc_from_redshift,
                                 radec_to_galactic_deg,
                                 scale_scintillation_bandwidth)
-from frbop.scop.plotting import (compute_modulation_index, plot_acf_fit,
+from frbop.scop.modulation import compute_modulation_index
+from frbop.scop.plotting import (plot_acf_fit,
                                  plot_lorentzian_diagnostics,
                                  plot_modulation_index,
                                  plot_scintillation_band_power_law,
                                  plot_spectrum_powerlaw_fit)
 from frbop.scop.power import correct_spectrum_powerlaw
 from frbop.scop.two_screen import print_two_screen_results, two_screen_estimate
-from frbop.utils.peaks import (measure_fwhm_region, parse_peak_index_pairs,
+from frbop.utils.peaks import (measure_fwhm_region, parse_peak_index_pairs, select_frequency_bands_manual,
                                split_frequency_bands_equal,
                                split_frequency_bands_equal_snr)
 from frbop.utils.plotting import (set_pub_col, set_pub_style)

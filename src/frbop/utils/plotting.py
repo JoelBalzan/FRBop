@@ -16,11 +16,6 @@ FULL_PAGE_WIDTH_IN = 8.5
 _current_pub_col: Optional[int] = None
 
 
-def get_pub_col() -> Optional[int]:
-    """Return the current publication column count."""
-    return _current_pub_col
-
-
 def set_pub_col(n: Optional[int]) -> None:
     global _current_pub_col
     _current_pub_col = n

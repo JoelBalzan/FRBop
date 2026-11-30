@@ -82,22 +82,3 @@ def plot_polarization_scatter(eps_x, eps_y, candidates=None,
     plt.close(fig)
 
 
-def plot_chi2_vs_lag(lags_seconds, chi2, edges, bin_idx,
-                      candidates=None, output=None, ext="png"):
-    fig, ax = plt.subplots(figsize=pub_figsize(height_ratio=0.75))
-    for i in range(len(edges) - 1):
-        sel = bin_idx == i
-        if sel.sum() < 10:
-            continue
-        ax.scatter(lags_seconds[sel] * 1e9, chi2[sel], s=1, alpha=0.3,
-                   label=f"bin {i}" if i < 5 else "")
-    if candidates:
-        for cand in candidates:
-            ax.axvline(cand["tau_seconds"] * 1e9, color=IBM_PALETTE[3],
-                       ls="--", lw=0.6)
-    ax.set_xlabel("Lag τ [ns]")
-    ax.set_ylabel("χ²")
-    ax.legend(fontsize=7, ncol=2)
-    if output:
-        savefig(f"{output}_chi2_vs_lag.{ext}")
-    plt.close(fig)

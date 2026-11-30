@@ -31,9 +31,8 @@ from .plotting import (plot_burns_law_fits, plot_poincare_projections,
                        plot_rm_corrected_time_series, plot_rm_results,
                        plot_rm_time_series)
 from .rm_parser import build_parser
-from .rm_tau.rm_tau_correlation import (apply_named_defaults,
-                                         plot_rm_tau_correlation,
-                                         plot_rm_tau_correlation_host_frame)
+from .rm_tau.rm_tau_correlation import plot_rm_tau_correlation, plot_rm_tau_correlation_host_frame
+from .rm_tau.samples import apply_named_defaults
 
 warnings.filterwarnings("ignore")
 

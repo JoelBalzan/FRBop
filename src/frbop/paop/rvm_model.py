@@ -48,47 +48,6 @@ def rvm_pa(phi: np.ndarray, phi0: float, psi0: float,
     return psi0 + np.arctan2(num, den)
 
 
-def rvm_beta(alpha: float, zeta: float) -> float:
-    """Impact parameter β = ζ - α (radians)."""
-    return zeta - alpha
-
-
-def rvm_complex(phi: np.ndarray, phi0: float, psi0: float,
-                alpha: float, zeta: float,
-                l0: np.ndarray) -> np.ndarray:
-    """
-    Complex linear polarisation under the RVM: Q + iU = L₀ e^{2iψ}.
-
-    Parameters
-    ----------
-    phi : array-like
-        Rotational phase values.
-    phi0, psi0, alpha, zeta : float
-        RVM parameters in radians.
-    l0 : array-like
-        Linear polarisation amplitude at each phase bin.
-
-    Returns
-    -------
-    L : complex array
-        Complex polarisation Q + iU.
-    """
-    pa = rvm_pa(phi, phi0, psi0, alpha, zeta)
-    return l0 * np.exp(2j * pa)
-
-
-def rvm_qu(phi: np.ndarray, phi0: float, psi0: float,
-           alpha: float, zeta: float,
-           l0: np.ndarray) -> tuple:
-    """
-    Stokes Q and U predicted by the RVM.
-
-    Returns (Q, U) arrays.
-    """
-    L = rvm_complex(phi, phi0, psi0, alpha, zeta, l0)
-    return L.real, L.imag
-
-
 def iau_pa_from_qu(q: np.ndarray, u: np.ndarray) -> np.ndarray:
     """
     IAU-convention PA from Stokes Q, U: PA = 0.5 arctan₂(U, Q).
@@ -101,48 +60,6 @@ def iau_pa_from_qu(q: np.ndarray, u: np.ndarray) -> np.ndarray:
 def intensity_from_qu(q: np.ndarray, u: np.ndarray) -> np.ndarray:
     """Linear polarisation intensity L = √(Q² + U²)."""
     return np.sqrt(q**2 + u**2)
-
-
-def correct_rm_to_inf(pa_obs: np.ndarray, freq_hz: np.ndarray,
-                      rm: float) -> np.ndarray:
-    """
-    Correct observed PA for Faraday rotation to infinite frequency.
-
-    PA_∞ = PA_obs - RM λ²,   where λ = c / ν.
-
-    Parameters
-    ----------
-    pa_obs : array-like
-        Observed PA in radians.
-    freq_hz : array-like
-        Observation frequencies in Hz.
-    rm : float
-        Rotation measure in rad / m².
-
-    Returns
-    -------
-    pa_corr : array-like
-        PA corrected to infinite frequency.
-    """
-    c = 299792458.0
-    lam_sq = (c / freq_hz) ** 2
-    return pa_obs - rm * lam_sq
-
-
-def correct_qu_to_inf(q: np.ndarray, u: np.ndarray,
-                      freq_hz: np.ndarray, rm: float) -> tuple:
-    """
-    De-rotate Q/U data to infinite frequency using known RM.
-
-    P_∞ = P_obs exp(-2i RM λ²)
-
-    Returns (Q_inf, U_inf).
-    """
-    c = 299792458.0
-    lam_sq = (c / freq_hz) ** 2
-    p_obs = q + 1j * u
-    p_inf = p_obs * np.exp(-2j * rm * lam_sq)
-    return p_inf.real, p_inf.imag
 
 
 def rvm_chi2(phi: np.ndarray, q: np.ndarray, u: np.ndarray,

@@ -49,38 +49,3 @@ def noise_from_first_fraction(
     return max(noise, floor)
 
 
-def robust_noise(
-    data: np.ndarray,
-    frac: float = 0.05,
-    axis: Optional[int] = None,
-    floor: float = 1e-10,
-) -> np.ndarray:
-    """Robust noise estimate using MAD (median absolute deviation).
-
-    Falls back to ``|deviation| / 0.6745`` when the standard deviation is
-    zero or non-finite.
-    """
-    data = np.asarray(data, dtype=float)
-    if axis is not None:
-        n = data.shape[axis]
-        n_edge = max(1, int(n * frac))
-        slc = [slice(None)] * data.ndim
-        slc[axis] = slice(0, n_edge)
-        chunk = data[tuple(slc)]
-        sig = np.nanstd(chunk, axis=axis)
-        med = np.nanmedian(chunk, axis=axis, keepdims=True)
-        mad = np.nanmedian(np.abs(chunk - med), axis=axis)
-        robust = mad / 0.6745
-        result = np.where((np.isfinite(sig) & (sig > 0)), sig, robust)
-        return np.maximum(np.where(np.isfinite(result), result, floor), floor)
-    arr = data.ravel()
-    n_edge = max(1, int(len(arr) * frac))
-    chunk = arr[:n_edge]
-    sig = float(np.nanstd(chunk))
-    if np.isfinite(sig) and sig > 0:
-        return sig
-    med = float(np.nanmedian(chunk))
-    mad = float(np.nanmedian(np.abs(chunk - med)))
-    if np.isfinite(mad) and mad > 0:
-        return mad / 0.6745
-    return floor
