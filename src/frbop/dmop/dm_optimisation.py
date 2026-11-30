@@ -7,6 +7,8 @@ from typing import Tuple
 import numpy as np
 from astropy import units as u
 
+from frbop.utils.cli_args import (add_axes, add_output, add_pa_mask, add_peak_selection,
+                                   add_stokes_inputs, add_tscrunch)
 from frbop.utils.peaks import parse_peak_index_pairs
 from frbop.utils.plotting import set_pub_col, set_pub_style
 from frbop.utils.scrunch import (fscrunch_array, fscrunch_freq,
@@ -39,7 +41,7 @@ def build_optimiser(stokes_i, freq_mhz, time_ms, stokes_q, stokes_u, stokes_v, a
 		nonshrine_kc=args.nonshrine_kc,
 		shrine_kc=args.shrine_kc,
 		sync_kc=args.sync_kc,
-		li_i_sigma_cut=args.li_sig,
+		li_i_sigma_cut=args.li_sigma_cut,
 		random_seed=args.seed,
 	)
 
@@ -48,50 +50,16 @@ def parse_args() -> argparse.Namespace:
 	parser = argparse.ArgumentParser(
 		description="DM correction optimisation with configurable inputs",
 	)
-	parser.add_argument(
-		"-d", "--stokes-cube",
-		default=None,
-		help=(
-			"Optional path to a single numpy file containing a Stokes I/Q/U(/V) cube. "
-			"Accepted shapes: (4,freq,time), (3,freq,time), (freq,time,4) or (freq,time,3). "
-			".npz archives with a 'stokes' array and 'pol_order' metadata are also supported."
+	add_stokes_inputs(
+		parser, cube_aliases=("-d",),
+		cube_help=(
+			"Stokes I/Q/U(/V) cube .npy, shapes (4,freq,time), (3,freq,time), (freq,time,4) or (freq,time,3), "
+			"or a *_stokes.npz archive (which also supplies the axes)"
 		),
 	)
-	parser.add_argument(
-		"--stokes-i",
-		default=None,
-		help="Path to Stokes I numpy file (freq x time)",
-	)
-	parser.add_argument(
-		"--stokes-q",
-		default=None,
-		help="Optional path to Stokes Q numpy file (freq x time)",
-	)
-	parser.add_argument(
-		"--stokes-u",
-		default=None,
-		help="Optional path to Stokes U numpy file (freq x time)",
-	)
-	parser.add_argument(
-		"--stokes-v",
-		default=None,
-		help="Optional path to Stokes V numpy file (freq x time)",
-	)
-	parser.add_argument(
-		"--freq",
-		default="freq.npy",
-		help="Path to frequency array numpy file [MHz]",
-	)
-	parser.add_argument(
-		"--time",
-		default="time.npy",
-		help="Path to time array numpy file [ms]",
-	)
-	parser.add_argument(
-		"--tscrunch", "-ts",
-		nargs="*",
-		type=int,
-		default=None,
+	add_axes(parser, freq_default="freq.npy", time_default="time.npy")
+	add_tscrunch(
+		parser, nargs="*", default=None,
 		help="Time scrunch factor(s) applied before optimisation: average every N time bins. "
 		"Give one value for a global scrunch of the full dataset (default: 1 = none), or one "
 		"value per component (must equal the number of peak regions) to apply different factors. "
@@ -145,18 +113,10 @@ def parse_args() -> argparse.Namespace:
 		action="store_true",
 		help="Enable peak separation; otherwise, operate on the full dataset",
 	)
-	parser.add_argument(
-		"--manual-peaks",
-		action="store_true",
-		help="Manually select peak bounds by clicking on the pulse profile",
-	)
-	parser.add_argument(
-		"--peak-indices",
-		nargs="*",
-		type=int,
-		default=None,
-		help="Manually specify peak indices as pairs: start1 end1 start2 end2 ... "
-		"(indices in the original time resolution; scaled to the scrunched axis when --tscrunch is used)",
+	add_peak_selection(
+		parser,
+		indices_help="On-pulse regions as index pairs: start1 end1 start2 end2 ... "
+		"(original time resolution; scaled to the scrunched axis when --tscrunch is used)",
 	)
 	parser.add_argument(
 		"--dedisp-mode",
@@ -168,7 +128,7 @@ def parse_args() -> argparse.Namespace:
 	parser.add_argument(
 		"--fast",
 		action="store_true",
-		help="Speedy test mode: uses fewer DM samples and skips full DM scan",
+		help="Quick-look mode: a coarse 50-point DM grid instead of the recommended DM step (ignored with --dm-step)",
 	)
 	parser.add_argument(
 		"--pa-fit-degree",
@@ -177,26 +137,16 @@ def parse_args() -> argparse.Namespace:
 		help="Polynomial degree for PA profile fitting (default: 1 for linear)",
 	)
 	parser.add_argument(
-		"--pa-min-run",
-		type=int,
-		default=3,
-		help="Minimum consecutive PA samples required to keep a run (default: 3)",
-	)
-	parser.add_argument(
 		"--pa-weight-strength", "--pa-weight",
 		type=float,
 		default=1.0,
 		help="Strength of PA fit weighting (power on normalised weights; 1.0 = current behaviour, >1 stronger)",
 	)
-	parser.add_argument(
-		"--pa-fit-post-peak-only", "--pa-post-peak",
-		action="store_true",
-		help="Restrict PA fitting/masking to samples at or after the Stokes-I peak (default uses pre-peak too)",
-	)
+	add_pa_mask(parser)
 	parser.add_argument(
 		"--pa",
 		action="store_true",
-		help="Enable PA workflow flag (PA methods already run automatically when Q/U are provided; kept for CLI compatibility)",
+		help="No effect: the PA methods run whenever Q/U are given (kept so old command lines still work)",
 	)
 	parser.add_argument(
 		"--nonshrine-kc-smooth", "--nonshrine-smooth",
@@ -221,12 +171,6 @@ def parse_args() -> argparse.Namespace:
 		"--sync-kc",
 		action="store_true",
 		help="Set non-SHRINE kc to match the SHRINE-II kc (overrides --nonshrine-kc)",
-	)
-	parser.add_argument(
-		"--li-sig",
-		type=float,
-		default=2.0,
-		help="Stokes I sigma cutoff for L/I mean masking (default: 2.0)",
 	)
 	parser.add_argument(
 		"--methods",
@@ -259,23 +203,13 @@ def parse_args() -> argparse.Namespace:
 		"their uncertainty overlays in per-segment comparison plots "
 		"(aliases: structure, structure-l, snr, pa, pa-shrine, li)",
 	)
-	parser.add_argument(
-		"--label",
-		type=str,
-		default="frb",
-		help="FRB label for output files (default: 'frb')",
-	)
+	add_output(parser, default="frb", flags=("-o", "--output", "--label"), dest="label",
+			   help="FRB label, used in plot titles and as the output file prefix (default: frb)", pub_col=1)
 	parser.add_argument(
 		"--seed",
 		type=int,
 		default=1234,
 		help="Random seed for reproducible noise fill during dedispersion. Default: 1234",
-	)
-	parser.add_argument(
-		"--ext",
-		type=str,
-		default="png",
-		help="Figure extension for saved plots (e.g. png, pdf, svg). Default: png",
 	)
 	parser.add_argument(
 		"--error-plots",
@@ -304,7 +238,6 @@ def parse_args() -> argparse.Namespace:
 			"(n_stokes, freq, time)."
 		),
 	)
-	parser.add_argument('--pub-col', type=float, default=1, help='Publication figure column count (1, 2, 3, ...). Default: 1')
 	parser.add_argument(
 		"--plot-range",
 		action="store_true",
@@ -398,7 +331,7 @@ def main():
 		print(f"  - Non-SHRINE kc value: {args.nonshrine_kc}")
 	if args.shrine_kc is not None:
 		print(f"  - SHRINE structure/S/N kc value: {args.shrine_kc}")
-	print(f"  - L/I sigma cutoff: {args.li_sig}")
+	print(f"  - L/I sigma cutoff: {args.li_sigma_cut}")
 	if args.methods is not None:
 		print(f"  - Included methods (CLI): {', '.join(args.methods)}")
 	if args.exclude_methods is not None:
@@ -441,6 +374,8 @@ def main():
 			derived_freq_mhz = None
 			derived_time_ms = None
 	else:
+		if not args.stokes_i:
+			raise SystemExit("Provide --stokes-cube or --stokes-i")
 		stokes_i = np.load(args.stokes_i)
 		stokes_q = np.load(args.stokes_q) if args.stokes_q else None
 		stokes_u = np.load(args.stokes_u) if args.stokes_u else None
@@ -599,7 +534,9 @@ def main():
 		"  Recommended lowest DM step from dspec resolution "
 		f"(~1 time sample across band): {recommended_dm_step:.6g} pc cm⁻³"
 	)
-	if args.dm_step is None:
+	if args.dm_step is None and args.fast:
+		print("  --fast: using a coarse 50-point DM grid instead of the recommended step")
+	elif args.dm_step is None:
 		print(f"  Using recommended DM step: {recommended_dm_step:.6g} pc cm⁻³")
 		args.dm_step = recommended_dm_step
 
@@ -641,8 +578,9 @@ def main():
 		peak_regions = optimiser.separate_peaks(min_separation_ms=5.0, diagnostics_path=None)
 		print(f"  Found {len(peak_regions)} peak(s)")
 		for i, (start, end) in enumerate(peak_regions):
+			end_disp = min(end - 1, len(time_ms) - 1)
 			print(f"    Peak {i+1}: time indices {start}-{end} "
-				  f"({time_ms[start]:.2f} - {time_ms[end]:.2f} ms)")
+				  f"({time_ms[start]:.2f} - {time_ms[end_disp]:.2f} ms)")
 	else:
 		print("Skipping peak separation (processing full dataset).")
 		peak_regions = [(0, stokes_i.shape[1])]
@@ -655,16 +593,14 @@ def main():
 		)
 
 	label = "Peak" if args.separate_peaks else "Segment"
-	fig_ext = args.ext.strip().lower().lstrip('.') or 'png'
+	fig_ext = args.ext
 
 	set_pub_col(args.pub_col)
 	set_pub_style(use_latex=False)
 
 	# Analyze each segment (peak or full dataset)
 	all_results = []
-	grid_n_points = 100
-	if args.fast and args.dm_step is None:
-		grid_n_points = 50
+	grid_n_points = 50 if (args.fast and args.dm_step is None) else 100
 	for i, peak_region in enumerate(peak_regions):
 		print("\n" + "="*70)
 		print(f"Analyzing {label} {i+1}")
@@ -697,7 +633,7 @@ def main():
 											segment_index=i)
 		if per_component_scrunch and factors[i] > 1:
 			dt_seg = float(np.nanmedian(np.diff(seg_opt.time_ms)))
-			for mkey, mres in results.items():
+			for mres in results.values():
 				if mres.get('dedispersed') is None:
 					continue
 				n_time_out = mres['dedispersed'].shape[1]
@@ -731,7 +667,7 @@ def main():
 		
 		# Plot comparison (skipped in single-method mode; one combined plot is
 		# generated after the segment loop).
-		if args.single_method is None:
+		if args.single_method is None and not args.no_plot:
 			print(f"\nGenerating comparison plot for {label} {i+1}...")
 			seg_opt.plot_comparison(
 				results,
@@ -745,7 +681,7 @@ def main():
 				disabled_error_methods=disabled_method_keys,
 			)
 
-		if args.plot_range and 'structure' in results:
+		if args.plot_range and not args.no_plot and 'structure' in results:
 			range_path = f'{args.label}_dm_range_{segment_tag}.{fig_ext}'
 			seg_opt.plot_range(
 				results['structure'],
@@ -778,7 +714,6 @@ def main():
 					dedisp_mode = args.dedisp_mode
 					if dedisp_mode == 'crop':
 						start_idx = int(np.max(delay_samples))
-						end_idx = int(seg_region[1] - seg_region[0] + np.min(delay_samples))
 						time_out = seg_opt.time_ms[seg_region[0] + start_idx : seg_region[0] + start_idx + n_time_out]
 					else:
 						min_shift = int(np.min(delay_samples))
@@ -789,41 +724,20 @@ def main():
 				dedisp_q = structure_result.get('dedispersed_q')
 				dedisp_u = structure_result.get('dedispersed_u')
 				dedisp_v = structure_result.get('dedispersed_v')
-				if dedisp_i is not None:
-					out_path_i = output_dir / f"{args.label}_{segment_tag}_structure_max_I.npy"
-					flipped_i = np.flip(np.asarray(dedisp_i, dtype=float), axis=0)
-					np.save(out_path_i, flipped_i)
-					print(f"  - Saved structure-max Stokes I: {out_path_i}")
-				if dedisp_q is not None:
-					out_path_q = output_dir / f"{args.label}_{segment_tag}_structure_max_Q.npy"
-					flipped_q = np.flip(np.asarray(dedisp_q, dtype=float), axis=0)
-					np.save(out_path_q, flipped_q)
-					print(f"  - Saved structure-max Stokes Q: {out_path_q}")
-				if dedisp_u is not None:
-					out_path_u = output_dir / f"{args.label}_{segment_tag}_structure_max_U.npy"
-					flipped_u = np.flip(np.asarray(dedisp_u, dtype=float), axis=0)
-					np.save(out_path_u, flipped_u)
-					print(f"  - Saved structure-max Stokes U: {out_path_u}")
-				if dedisp_v is not None:
-					out_path_v = output_dir / f"{args.label}_{segment_tag}_structure_max_V.npy"
-					flipped_v = np.flip(np.asarray(dedisp_v, dtype=float), axis=0)
-					np.save(out_path_v, flipped_v)
-					print(f"  - Saved structure-max Stokes V: {out_path_v}")
 				cube_parts = []
-				if dedisp_i is not None:
-					cube_parts.append(np.flip(np.asarray(dedisp_i, dtype=float), axis=0))
-				if dedisp_q is not None:
-					cube_parts.append(np.flip(np.asarray(dedisp_q, dtype=float), axis=0))
-				if dedisp_u is not None:
-					cube_parts.append(np.flip(np.asarray(dedisp_u, dtype=float), axis=0))
-				if dedisp_v is not None:
-					cube_parts.append(np.flip(np.asarray(dedisp_v, dtype=float), axis=0))
+				for name, arr in (("I", dedisp_i), ("Q", dedisp_q), ("U", dedisp_u), ("V", dedisp_v)):
+					if arr is None:
+						continue
+					flipped = np.flip(np.asarray(arr, dtype=float), axis=0)
+					cube_parts.append(flipped)
+					out_path_s = output_dir / f"{args.label}_{segment_tag}_structure_max_{name}.npy"
+					np.save(out_path_s, flipped)
+					print(f"  - Saved structure-max Stokes {name}: {out_path_s}")
 				if len(cube_parts) == 0:
 					print("  - Skipping structure-max cube save (no dedispersed Stokes data available).")
 				else:
-					stokes_cube = np.stack(cube_parts, axis=0)
 					out_path = output_dir / f"{args.label}_{segment_tag}_structure_max_stokes.npy"
-					np.save(out_path, stokes_cube)
+					np.save(out_path, np.stack(cube_parts, axis=0))
 					print(f"  - Saved structure-max Stokes cube: {out_path}")
 				if dedisp_i is not None and dedisp_q is not None and dedisp_u is not None:
 					parts = [dedisp_i, dedisp_q, dedisp_u] + ([dedisp_v] if dedisp_v is not None else [])
@@ -838,7 +752,7 @@ def main():
 					except ValueError as exc:
 						print(f"  - Skipping structure-max Stokes archive: {exc}")
 
-	if args.single_method is not None and len(all_results) > 0:
+	if args.single_method is not None and len(all_results) > 0 and not args.no_plot:
 		print(f"\nGenerating single-method comparison plot for {args.single_method}...")
 		optimiser.plot_single_method_comparison(
 			single_method_key,
@@ -867,16 +781,17 @@ def main():
 		sorted_all_results = [all_results[int(i)] for i in sort_idx]
 		sorted_peak_times_ms = component_peak_times_ms[sort_idx]
 
-		print(f"\nGenerating multi-{label.lower()} DM diagnostics plot (time-ordered)...")
-		optimiser.plot_component_dm_diagnostics(
-			sorted_all_results,
-			component_times_ms=sorted_peak_times_ms,
-			label=label.lower(),
-			frb_label=args.label,
-			save_path=f'{args.label}_dm_component_dm_diagnostics.{fig_ext}',
-			show_errors=show_component_dm_errors,
-			excluded_methods=disabled_method_keys,
-		)
+		if not args.no_plot:
+			print(f"\nGenerating multi-{label.lower()} DM diagnostics plot (time-ordered)...")
+			optimiser.plot_component_dm_diagnostics(
+				sorted_all_results,
+				component_times_ms=sorted_peak_times_ms,
+				label=label.lower(),
+				frb_label=args.label,
+				save_path=f'{args.label}_dm_component_dm_diagnostics.{fig_ext}',
+				show_errors=show_component_dm_errors,
+				excluded_methods=disabled_method_keys,
+			)
 
 		dne_diag = optimiser.calculate_dn_e_between_components(
 			sorted_all_results,
@@ -928,15 +843,15 @@ def main():
 					)
 		print(f"Saved dn_e diagnostics to: {dne_path}")
 
-		dne_plot_path = f'{args.label}_dm_component_dne_diagnostics_{label.lower()}.{fig_ext}'
-		optimiser.plot_component_dne_diagnostics(
-			dne_diag,
-			label=label.lower(),
-			frb_label=args.label,
-			save_path=dne_plot_path,
-			show_errors=show_component_dne_errors,
-			excluded_methods=disabled_method_keys,
-		)
+		if not args.no_plot:
+			optimiser.plot_component_dne_diagnostics(
+				dne_diag,
+				label=label.lower(),
+				frb_label=args.label,
+				save_path=f'{args.label}_dm_component_dne_diagnostics_{label.lower()}.{fig_ext}',
+				show_errors=show_component_dne_errors,
+				excluded_methods=disabled_method_keys,
+			)
 	
 	print("\n" + "="*70)
 	print("Analysis complete!")

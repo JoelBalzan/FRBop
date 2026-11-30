@@ -34,6 +34,7 @@ from typing import Dict, Optional, Sequence, Tuple
 import numpy as np
 from scipy import stats
 
+from frbop.utils.cli_args import add_axes, add_flag_mask, add_jackknife, add_output, add_rm_grid
 from frbop.utils.stokes_io import load_dspec_with_axes
 
 from .fitter import RMFitter, fit_rm_time_series
@@ -189,7 +190,7 @@ def load_cube(ds_path, freq_path, time_path, flag_path=None):
 def summary_lines(r: Dict):
     g = lambda k: r.get(k, np.nan)
     L = [f"Window {r['window_ms'][0]:.3f} to {r['window_ms'][1]:.3f} ms, {r['n_bins']} bins",
-         f"dRM/dt (t > {r['fit_start']}) = {g('drm_dt'):+.3f} ± {g('drm_dt_err'):.3f} rad m^-2 ms^-1 "
+         (f"dRM/dt (t > {r['fit_start']} ms) = " if r['fit_start'] is not None else "dRM/dt (all bins) = ") + f"{g('drm_dt'):+.3f} ± {g('drm_dt_err'):.3f} rad m^-2 ms^-1 "
          f"(chi2 = {g('drm_dt_chi2'):.1f} for {r['drm_dt_dof']} dof)"]
     if r.get("tail"):
         L += [f"Tail {r['tail'][0]} to {r['tail'][1]} ms:",
@@ -247,9 +248,8 @@ def plot_rm_evolution(r: Dict, output, pub_col=1):
 def main(argv: Optional[Sequence[str]] = None):
     ap = argparse.ArgumentParser(description="Time-resolved RM / PA evolution tests (binned RM synthesis)")
     ap.add_argument("ds", help="Stokes cube (4 x nchan x ntime) .npy, or *_stokes.npz archive")
-    ap.add_argument("--freq", default=None, help="Frequency axis .npy [MHz or Hz] (not needed for a .npz archive)")
-    ap.add_argument("--time", default=None, help="Time axis .npy [ms] (not needed for a .npz archive)")
-    ap.add_argument("--flag", default=None, help="Boolean flagged-channel mask .npy (same order as --freq)")
+    add_axes(ap, freq_help="Frequency axis .npy [MHz or Hz] (not needed for a .npz archive)")
+    add_flag_mask(ap)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--window-idx", type=int, nargs=2, metavar=("I0", "I1"),
                    help="First and last on-pulse time sample (inclusive)")
@@ -261,13 +261,10 @@ def main(argv: Optional[Sequence[str]] = None):
     ap.add_argument("--split-freq", type=float, default=None, help="Half-band test split frequency [MHz]")
     ap.add_argument("--offpulse-before", type=float, default=-6.0,
                     help="Off-pulse noise from t < this [ms] (default -6)")
-    ap.add_argument("--rm-range", type=float, nargs=2, default=(-1000, 1000))
-    ap.add_argument("--n-rm", type=int, default=2000)
-    ap.add_argument("--jackknife-k", type=int, default=0, help="Jackknife subsets per bin (0 = theoretical errors)")
-    ap.add_argument("--output", default="rm_evolution", help="Output stem (.json, _summary.txt, figure)")
-    ap.add_argument("--ext", default="pdf")
-    ap.add_argument("--pub-col", type=float, default=1)
-    ap.add_argument("--no-plot", action="store_true")
+    add_rm_grid(ap)
+    add_jackknife(ap)
+    add_output(ap, default="rm_evolution", help="Output stem for .json, _summary.txt and the figure (default: rm_evolution)",
+               ext="pdf", pub_col=1)
     args = ap.parse_args(argv)
 
     f, ds, t = load_cube(args.ds, args.freq, args.time, args.flag)
@@ -278,7 +275,7 @@ def main(argv: Optional[Sequence[str]] = None):
     osd = np.nanstd(ds[:, :, t < args.offpulse_before], axis=2)
     r = rm_evolution(f, ds, t, win, args.n_bins, osd, args.fit_start, tuple(args.tail) if args.tail else None,
                      args.split_freq * 1e6 if args.split_freq else None, tuple(args.rm_range), args.n_rm,
-                     args.jackknife_k)
+                     args.jackknife)
     lines = summary_lines(r)
     print("\n".join(lines))
     with open(f"{args.output}_summary.txt", "w") as fh:

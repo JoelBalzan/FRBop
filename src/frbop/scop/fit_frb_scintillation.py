@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import argparse
 
 import numpy as np
@@ -18,6 +20,8 @@ from frbop.scop.band_analysis import (convert_mhz_to_frequency_indices,
                                       select_frequency_bands_manual)
 from frbop.scop.fit_utils import (_decode_lorentzian_components,
                                   build_fit_diagnostics, fit_with_restarts)
+from frbop.utils.cli_args import (add_axes, add_band_split, add_burst_gating, add_offpulse_fraction,
+                                  add_output, add_peak_selection, with_ext)
 from frbop.utils.windows import find_burst_window
 from frbop.scop.gating import (select_peak_fwhm_manual,
                                select_peaks_manual)
@@ -49,35 +53,26 @@ def main():
     parser = argparse.ArgumentParser(description="Fit FRB scintillation from dynamic spectrum files")
     parser.add_argument("ds",   nargs="?", default="FRB_250607_htr_dsI.npy",
                         help="Stokes I dynamic spectrum .npy, or a *_stokes.npz archive (then --freq/--time are ignored)")
-    parser.add_argument("--freq", default="FRB_250607_htr_freq.npy")
-    parser.add_argument("--time", default="FRB_250607_htr_time.npy")
-    parser.add_argument("--smooth",            type=int,   default=1)
-    parser.add_argument("--manual-peaks",      action="store_true")
+    add_axes(parser, freq_default="FRB_250607_htr_freq.npy", time_default="FRB_250607_htr_time.npy")
+    add_burst_gating(parser, smooth=1, threshold=1.0,
+                     threshold_help="Minimum per-channel S/N (model / off-pulse RMS) for a channel to enter the "
+                                    "corrected spectrum (default: 1.0)")
+    add_peak_selection(parser)
     parser.add_argument("--manual-peak-fwhm", action="store_true",
                         help="Click a peak once and gate the burst using its FWHM.")
     parser.add_argument("--auto-peak-fwhm",   action="store_true",
                         help="Use the argmax peak and gate the burst using its FWHM.")
-    parser.add_argument("--peak-indices",      nargs='*',  type=int, default=None)
-    parser.add_argument("--freq-bands",        type=int,   default=None,
-                        help="Automatically divide the spectrum into N equal contiguous frequency bands.")
-    parser.add_argument("--freq-bands-snr", "--freq-snr",    type=int,   default=None,
-                        help="Divide the spectrum into N contiguous bands with equal total S/N.")
+    add_band_split(parser)
     parser.add_argument("--manual-freq-bands", "--manual-freq", "--manual-freqs",  action="store_true")
     parser.add_argument("--freq-band-indices", "--freq-indices", nargs='*', type=int, default=None)
     parser.add_argument("--freq-band-mhz",    nargs='*', type=float, default=None,
                         help="Specify frequency bands by MHz pairs (e.g. 1300 1350 1350 1400). "
                              "Pairs are (low_mhz, high_mhz) for each band.")
-    parser.add_argument("--offpulse-fraction", "--offpulse", type=float, default=0.1,
-                        help="Fraction of the start of the observation to use as off-pulse baseline.")
-    parser.add_argument("--threshold-sigma", "--threshold", type=float, default=1.0, 
-                        help="Minimum per-channel SNR (model/off-pulse RMS) to include "
-                         "a channel in the corrected spectrum (default: 1.0).")
+    add_offpulse_fraction(parser)
     parser.add_argument("--fmin",   type=float, default=None,
                         help="Lower frequency bound [MHz] for channels used in the Lorentzian ACF fit.")
     parser.add_argument("--fmax",   type=float, default=None,
                         help="Upper frequency bound [MHz] for channels used in the Lorentzian ACF fit.")
-    parser.add_argument("--pad",               type=int,   default=50)
-    parser.add_argument("--fallback-window",   type=int,   default=200)
     parser.add_argument("--fit-max-lag",       type=float, default=8.0)
     parser.add_argument("--lag-zoom",          type=float, default=None,
                         help="Zoom factor for ACF lag axis in diagnostic plots.")
@@ -98,8 +93,8 @@ def main():
                             help="Baseline correct dynamic spectrum.")
     parser.add_argument("--raw-acf", action="store_true",
                         help="Use raw ACF instead of corrected spectrum ACF for Lorentzian fitting.")
-    parser.add_argument("--output",            default="fit_scint",
-                        help="Output file stem for the figures (default: fit_scint).")
+    add_output(parser, default="fit_scint", ext="pdf", pub_col=2, no_plot=False,
+               help="Output file stem for the figures; an extension here overrides --ext (default: fit_scint)")
     parser.add_argument("--time-acf-model",    choices=["exp", "gauss"], default="exp")
     parser.add_argument("--fit-max-tau",       type=float, default=100.0)
     parser.add_argument("--tau-ms",            type=float, default=None)
@@ -121,8 +116,8 @@ def main():
     parser.add_argument("--iss-velocity-km-s",  type=float, default=100.0,
                         help="Assumed ISS transverse velocity in km/s for scintillation "
                              "timescale prediction (default: 100 km/s).")
-    parser.add_argument('--pub-col', type=float, default=2, help='Publication figure column count (1, 2, 3, ...). Default: 2')
     args = parser.parse_args()
+    args.output = with_ext(args.output, args.ext)
     set_pub_col(args.pub_col)
     set_pub_style(use_latex=False)
 

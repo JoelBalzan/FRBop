@@ -1,5 +1,7 @@
 """power law fitting and correction."""
 
+from __future__ import annotations
+
 import numpy as np
 
 

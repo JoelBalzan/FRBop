@@ -1,5 +1,7 @@
 """Frequency-band scintillation analysis helpers."""
 
+from __future__ import annotations
+
 import numpy as np
 
 from frbop.scop.acf import autocorr

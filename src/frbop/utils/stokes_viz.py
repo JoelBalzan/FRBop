@@ -285,7 +285,7 @@ def main() -> None:
     parser.add_argument("--time-unit", default="ms", help="Time unit label")
     parser.add_argument("-o", "--output", default=None, help="Output figure path")
     parser.add_argument("--show", action="store_true", help="Display the plot interactively")
-    parser.add_argument('--pub-col', type=int, default=1, help='Publication figure column count (1, 2, 3, ...). Default: 1')
+    parser.add_argument('--pub-col', type=float, default=1, help='Publication figure column count (1, 2, 3, ...). Default: 1')
     args = parser.parse_args()
 
     plot_stokes_cube_summary(

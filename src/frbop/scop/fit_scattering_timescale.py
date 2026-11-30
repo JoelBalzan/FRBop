@@ -5,6 +5,8 @@ import numpy as np
 from scipy.optimize import curve_fit
 
 from frbop.scop.gating import select_peaks_manual
+from frbop.utils.cli_args import (add_axes, add_band_split, add_burst_gating, add_output,
+                                  add_peak_selection, add_tscrunch, with_ext)
 from frbop.utils.windows import find_burst_window
 from frbop.scop.models import scattered_gaussian
 from frbop.scop.plotting import (plot_pa_joint_fit, plot_pa_summary,
@@ -24,13 +26,12 @@ from frbop.utils.scrunch import rescale_peak_indices, tscrunch_array
 def main():
     parser = argparse.ArgumentParser(description="Fit scattering timescale from dynamic spectrum files")
     parser.add_argument("ds", nargs="?", default="FRB_250607_htr_dsI.npy", help="Dynamic spectrum .npy file (nfreq x ntime), Stokes cube (4 x nfreq x ntime), or *_stokes.npz archive (then --freq/--time are ignored); auto-detected")
-    parser.add_argument("--freq", default="FRB_250607_htr_freq.npy", help="Frequency axis .npy file [MHz]")
-    parser.add_argument("--time", default="FRB_250607_htr_time.npy", help="Time axis .npy file [ms]")
+    add_axes(parser, freq_default="FRB_250607_htr_freq.npy", time_default="FRB_250607_htr_time.npy")
     parser.add_argument(
         "--ref-freq",
         type=float,
         default=None,
-        help="Reference frequency in MHz. Defaults to the lowest frequency in the file.",
+        help="Reference frequency in MHz (default: the median frequency in the file).",
     )
     parser.add_argument(
         "--scattering-index", "--t-idx",
@@ -43,32 +44,12 @@ def main():
         action="store_true",
         help="Fit the scattering index by fitting tau at each frequency (or frequency band) and fitting a power law.",
     )
-    parser.add_argument(
-        "--freq-bands",
-        type=int,
-        default=None,
-        help="Divide the spectrum into N equal contiguous frequency bands for scattering index fitting (requires --fit-index).",
-    )
-    parser.add_argument(
-        "--freq-bands-snr", "--freq-snr",
-        type=int,
-        default=None,
-        help="Divide the spectrum into N contiguous bands with equal total S/N for scattering index fitting (requires --fit-index).",
-    )
-    parser.add_argument("--smooth", type=int, default=5, help="Smoothing window for time series (bins)")
-    parser.add_argument(
-        "-tscr", "--tscrunch", "-ts",
-        type=int,
-        default=1,
-        help="Time scrunch factor applied before burst finding and scattering fits (average every N time bins)",
-    )
-    parser.add_argument("--manual-peaks", action="store_true", help="Manually select one or more on-pulse regions by clicking start/end bounds")
-    parser.add_argument("--peak-indices", nargs="*", type=int, default=None, help="Manually specify peak indices as pairs: start1 end1 start2 end2 ...")
-    parser.add_argument("--threshold-sigma", "--threshold", type=float, default=3.0, help="Threshold in robust sigmas for pulse gating")
-    parser.add_argument("--pad", type=int, default=50, help="Padding added to detected pulse window (bins)")
-    parser.add_argument("--fallback-window", "--fallback", type=int, default=200, help="Fallback half-window size if detection fails")
-    parser.add_argument("--output", default=None, help="Optional output filename for plot (PNG)")
-    parser.add_argument('--pub-col', type=float, default=2, help='Publication figure column count (1, 2, 3, ...). Default: 2')
+    add_band_split(parser, purpose="for scattering index fitting (requires --fit-index)")
+    add_burst_gating(parser, smooth=5, threshold=3.0)
+    add_tscrunch(parser, help="Time scrunch factor applied before burst finding and scattering fits (average every N time bins)")
+    add_peak_selection(parser)
+    add_output(parser, default=None, ext="png", pub_col=2, no_plot=False,
+               help="Output figure name; without an extension, --ext is appended (default: no figure files)")
     parser.add_argument("--pa-joint-fit", action="store_true", help="Also fit PA_k(t) = psi0(t) + RM(t) lambda_k^2 across subbands (unsmoothed) and plot psi0(t), RM(t)")
     parser.add_argument("--pa-decimate", type=int, default=4, help="Time decimation for --pa-joint-fit (default: 4)")
     parser.add_argument("--pa-snr-min", type=float, default=8.0, help="Minimum per-subband L S/N for --pa-joint-fit samples (default: 8)")
@@ -76,6 +57,7 @@ def main():
                         help="Fixed tail window (ms) for the --pa-joint-fit slope fits (default: from the PA maximum onwards)")
 
     args = parser.parse_args()
+    args.output = with_ext(args.output, args.ext)
 
     # Load data — auto-detect Stokes cube (4 x nfreq x ntime) vs plain DS (nfreq x ntime)
     if args.ds.endswith(".npz"):

@@ -401,7 +401,7 @@ def main():
         default=None,
         help="desired dynspec time resolution in ms; converted to nearest valid tN"
     )
-    parser.add_argument('--pub-col', type=int, default=1, help='Publication figure column count (1, 2, 3, ...). Default: 1')
+    parser.add_argument('--pub-col', type=float, default=1, help='Publication figure column count (1, 2, 3, ...). Default: 1')
     args = parser.parse_args()
     set_pub_col(args.pub_col)
 

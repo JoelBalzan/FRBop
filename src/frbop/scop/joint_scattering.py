@@ -51,6 +51,7 @@ import numpy as np
 from scipy import stats
 from scipy.optimize import least_squares, nnls
 
+from frbop.utils.cli_args import add_axes, add_flag_mask, add_output, add_tscrunch
 from frbop.scop.models import scattered_gaussian
 from frbop.utils.stokes_io import load_dspec_with_axes
 
@@ -307,15 +308,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Joint multi-component scattering fit across subbands "
                                              "(shared intrinsic shape, tau = tau_ref (nu/nu_ref)^alpha)")
     ap.add_argument("ds", help="Stokes I dynamic spectrum (nchan x ntime), Stokes cube (4 x nchan x ntime) .npy, or *_stokes.npz archive")
-    ap.add_argument("--freq", default=None, help="Frequency axis .npy [MHz] (not needed for a .npz archive)")
-    ap.add_argument("--time", default=None, help="Time axis .npy [ms] (not needed for a .npz archive)")
-    ap.add_argument("--flag", default=None, help="Optional boolean flagged-channel mask .npy")
+    add_axes(ap)
+    add_flag_mask(ap)
     ap.add_argument("--n-sub", type=int, default=4, help="Number of equal-width subbands (default 4)")
-    ap.add_argument("-tscr", "--tscrunch", type=int, default=2, help="Time averaging factor (default 2)")
+    add_tscrunch(ap, default=2)
     ap.add_argument("--fit-window", type=float, nargs=2, default=(-5.5, 8.0), metavar=("T0", "T1"),
                     help="Fit window [ms] (default -5.5 8.0)")
-    ap.add_argument("--offpulse", type=float, nargs=2, default=(-6.0, 9.0), metavar=("A", "B"),
-                    help="Off-pulse is t < A or t > B [ms] (default -6 9)")
+    ap.add_argument("--offpulse-window", "--offpulse", type=float, nargs=2, default=(-6.0, 9.0), metavar=("A", "B"),
+                    dest="offpulse", help="Off-pulse is t < A or t > B [ms] (default -6 9)")
     ap.add_argument("--comp", type=float, nargs=5, action="append", required=True,
                     metavar=("MU0", "SIG0", "MU_LO", "MU_HI", "SIG_HI"),
                     help="Intrinsic Gaussian component: initial mu, sigma and bounds [ms]. Repeat per component.")
@@ -332,10 +332,8 @@ def main(argv=None):
                     help="Also fit without the last component and report Delta chi2, LR p and Delta BIC")
     ap.add_argument("--extent-comps", type=int, nargs="+", default=None,
                     help="Component indices (0-based) whose summed intrinsic FWHM is reported (default: all but the first)")
-    ap.add_argument("--output", default="joint_scattering", help="Output stem for figure, .txt and .json")
-    ap.add_argument("--ext", default="pdf", help="Figure extension (default pdf)")
-    ap.add_argument("--pub-col", type=float, default=1, help="Publication column count (default 1)")
-    ap.add_argument("--no-plot", action="store_true")
+    add_output(ap, default="joint_scattering", help="Output stem for the figure, .txt and .json (default: joint_scattering)",
+               ext="pdf", pub_col=1)
     args = ap.parse_args(argv)
 
     ds, freq, time, flag = load_dspec_with_axes(args.ds, args.freq, args.time)

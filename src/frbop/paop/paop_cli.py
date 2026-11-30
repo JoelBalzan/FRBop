@@ -25,12 +25,16 @@ Examples::
   frbop pa -c stokes_cube.npy --time time.npy
 """
 
+from __future__ import annotations
+
 import argparse
 import os
 import warnings
 
 import numpy as np
 
+from frbop.utils.cli_args import (add_axes, add_output, add_pa_mask, add_stokes_inputs,
+                                   add_tscrunch)
 from frbop.utils.linear_pol import debiased_linear_from_qu
 from frbop.utils.noise import noise_from_first_fraction
 from frbop.utils.scrunch import tscrunch_array
@@ -49,28 +53,16 @@ def _load(path: str) -> np.ndarray:
     return np.squeeze(d)
 
 
-def _estimate_noise_from_offpulse(q_2d: np.ndarray, u_2d: np.ndarray,
-                                   time_axis: int, frac: float = 0.1
-                                   ) -> tuple:
-    """Estimate per-bin Q/U noise from the first *frac* of time bins."""
-    n_time = q_2d.shape[time_axis]
-    n_off = max(1, int(n_time * frac))
+def _estimate_noise_from_offpulse(q_2d: np.ndarray, u_2d: np.ndarray, frac: float = 0.1) -> tuple:
+    """Per-channel Q/U noise from the first *frac* of time bins (freq x time input), median over channels."""
+    n_off = max(1, int(q_2d.shape[-1] * frac))
 
-    if time_axis == 0:
-        q_off = q_2d[:, :n_off]
-        u_off = u_2d[:, :n_off]
-    else:
-        q_off = q_2d[:n_off, :]
-        u_off = u_2d[:n_off, :]
+    def _sigma(data):
+        std_chan = np.nanstd(data[:, :n_off], axis=1)
+        std_chan = std_chan[std_chan > 0]
+        return float(np.nanmedian(std_chan)) if std_chan.size else 1.0
 
-    q_std_chan = np.nanstd(q_off, axis=1 if time_axis == 0 else 0)
-    u_std_chan = np.nanstd(u_off, axis=1 if time_axis == 0 else 0)
-
-    sigma_q = float(np.nanmedian(q_std_chan[q_std_chan > 0])
-                    if np.any(q_std_chan > 0) else 1.0)
-    sigma_u = float(np.nanmedian(u_std_chan[u_std_chan > 0])
-                    if np.any(u_std_chan > 0) else 1.0)
-    return sigma_q, sigma_u
+    return _sigma(q_2d), _sigma(u_2d)
 
 
 def _build_pa_mask(stokes_q: np.ndarray, stokes_u: np.ndarray,
@@ -116,31 +108,17 @@ def main() -> None:
         ),
     )
 
-    # Input data
-    parser.add_argument("-i", "--stokes-i", help="Stokes I file (.npy / .txt)")
-    parser.add_argument("-q", "--stokes-q", default=None,
-                        help="Stokes Q file (.npy / .txt)")
-    parser.add_argument("-u", "--stokes-u", default=None,
-                        help="Stokes U file (.npy / .txt)")
-    parser.add_argument("-c", "--stokes-cube", default=None,
-                        help="Stokes cube (I, Q, U, [V]) — axis 0 is Stokes; a *_stokes.npz archive also supplies the time axis")
-    parser.add_argument("-t", "--time", help="Time file (ms)")
+    add_stokes_inputs(parser, components="IQU")
+    add_axes(parser, freq=False, time_help="Time file [ms] (a *_stokes.npz archive supplies its own)")
 
     # Averaging
     parser.add_argument("--time-avg", action="store_true",
                         help="Average over time axis (2D → 1D)")
     parser.add_argument("--freq-avg", action="store_true",
                         help="Average over frequency axis (2D → 1D)")
-    parser.add_argument("-tscr", "--tscrunch", type=int, default=1,
-                        help="Time scrunch factor applied before PA masking and fitting (average every N time bins)")
+    add_tscrunch(parser, help="Time scrunch factor applied before PA masking and fitting (average every N time bins)")
 
-    # PA masking
-    parser.add_argument("--pa-min-run", type=int, default=3,
-                        help="Minimum consecutive PA samples to keep after masking (default: 3)")
-    parser.add_argument("--pa-fit-post-peak-only", action="store_true",
-                        help="Restrict PA masking to samples at or after the Stokes-I peak")
-    parser.add_argument("--li-sigma-cut", type=float, default=2.0,
-                        help="Stokes-I significance cutoff in sigma for PA masking (default: 2.0)")
+    add_pa_mask(parser)
 
     # Fit configuration
     parser.add_argument("--n-alpha", type=int, default=40,
@@ -164,13 +142,7 @@ def main() -> None:
     parser.add_argument("--mcmc-silent", action="store_true",
                         help="Suppress MCMC progress bar")
 
-    # Output
-    parser.add_argument("-o", "--output", default="paop_results",
-                        help="Output prefix (default: paop_results)")
-    parser.add_argument("--ext", default="png",
-                        help="Figure extension (default: png)")
-    parser.add_argument("--no-plot", action="store_true",
-                        help="Disable all plotting")
+    add_output(parser, default="paop_results", pub_col=None)
 
     args = parser.parse_args()
 
@@ -208,9 +180,7 @@ def main() -> None:
 
     # ── Noise estimation (before averaging) ─────────────────────────
     if data_ndim == 2:
-        sigma_q, sigma_u = _estimate_noise_from_offpulse(
-            stokes_q, stokes_u, time_axis=-1, frac=0.1
-        )
+        sigma_q, sigma_u = _estimate_noise_from_offpulse(stokes_q, stokes_u, frac=0.1)
         print(f"  Off-pulse noise: σ_Q = {sigma_q:.4g}, σ_U = {sigma_u:.4g}")
     else:
         sigma_q = float(np.median(np.abs(stokes_q - np.median(stokes_q)))
@@ -291,6 +261,8 @@ def main() -> None:
         stokes_q = tscrunch_array(stokes_q, args.tscrunch)
         stokes_u = tscrunch_array(stokes_u, args.tscrunch)
         time_vals = tscrunch_array(time_vals, args.tscrunch)
+        sigma_q /= np.sqrt(args.tscrunch)
+        sigma_u /= np.sqrt(args.tscrunch)
         if stokes_i is not None:
             stokes_i = tscrunch_array(stokes_i, args.tscrunch)
         n_pts = len(stokes_q)

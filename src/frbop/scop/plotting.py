@@ -1,5 +1,7 @@
 """Plotting helpers for scintillation workflows."""
 
+from __future__ import annotations
+
 import os
 
 import matplotlib.pyplot as plt

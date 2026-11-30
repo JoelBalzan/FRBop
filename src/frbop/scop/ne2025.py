@@ -1,5 +1,7 @@
 """NE2025 Cn2 profile and scattering predictions."""
 
+from __future__ import annotations
+
 import os
 
 import numpy as np
