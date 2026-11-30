@@ -13,11 +13,6 @@ def scattered_gaussian(t, amp, mu, sigma, tau, offset):
     return offset + 0.5 * amp * np.exp(exponent) * erfc(arg)
 
 
-def linear(x, slope, intercept):
-    """Simple linear model for log-space power-law fitting."""
-    return slope * x + intercept
-
-
 def lorentzian(delta_nu, delta_nu_d, A, C):
     return C + A / (1.0 + (delta_nu / delta_nu_d) ** 2)
 

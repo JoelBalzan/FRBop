@@ -3,13 +3,7 @@
 import numpy as np
 from scipy.optimize import curve_fit
 
-from frbop.scop.models import scattered_gaussian, linear
-
-try:
-    from lmfit import Model, Parameters
-    HAS_LMFIT = True
-except ImportError:
-    HAS_LMFIT = False
+from frbop.scop.models import scattered_gaussian
 
 
 def fit_scattering_index_from_frequencies(
@@ -121,11 +115,13 @@ def fit_scattering_index_from_frequencies(
     # Compute geometric mean frequency for stable evaluation
     freq_geom_mean = float(np.exp(np.mean(np.log(freq_values))))
 
-    # Fit power law using lmfit with MCMC if available, otherwise use polyfit
+    # Power law tau = tau_0 nu^alpha is a straight line in log-log space, so a weighted linear
+    # least-squares fit gives the exact best fit and its covariance (uncertainties taken as absolute).
+    # This replaces an unseeded emcee run whose "best" sample, and so alpha, changed run to run.
     log_freq = np.log(freq_values)
     log_tau = np.log(tau_values)
 
-    # Estimate uncertainties in log space (sigma_log_tau ~ sigma_tau / tau)
+    # sigma(log tau) ~ sigma_tau / tau; 0.2 where a channel's tau error is unusable
     tau_err_values = np.array(tau_err_values)
     log_err = np.where(
         np.isfinite(tau_err_values) & (tau_err_values > 0) & (tau_values > 0),
@@ -133,105 +129,29 @@ def fit_scattering_index_from_frequencies(
         0.2,
     )
 
+    w = 1.0 / log_err ** 2
+    design = np.column_stack([log_freq, np.ones_like(log_freq)])
     try:
-        # from https://github.com/fjankowsk/scatfit/tree/master
-        if not HAS_LMFIT:
-            raise ImportError("lmfit not available, using polyfit fallback")
-
-        # Use lmfit for robust fitting with MCMC
-        model = Model(linear)
-        params = Parameters()
-        params.add('slope', value=-4.0, vary=True)
-        params.add('intercept', value=np.mean(log_tau), vary=True)
-
-        # Least-squares fit first (initialization)
-        fitresult_ls = model.fit(
-            data=log_tau,
-            x=log_freq,
-            weights=1.0 / log_err,
-            params=params,
-            method="leastsq",
-        )
-
-        if not fitresult_ls.success:
-            print("Warning: least-squares fit did not converge, using simpler approach")
-            raise RuntimeError("LS fit failed")
-
-        # MCMC fit with proper uncertainty estimation
-        emcee_kws = dict(steps=2000, burn=700, thin=10, is_weighted=True, progress=False)
-        emcee_params = fitresult_ls.params.copy()
-
-        fitresult_mcmc = model.fit(
-            data=log_tau,
-            x=log_freq,
-            weights=1.0 / log_err,
-            params=emcee_params,
-            method="emcee",
-            fit_kws=emcee_kws,
-        )
-
-        # Extract results from MCMC
-        alpha_fitted = fitresult_mcmc.best_values['slope']
-        intercept_fitted = fitresult_mcmc.best_values['intercept']
-
-        # Compute uncertainties from flatchain
-        samples = fitresult_mcmc.flatchain
-        slope_samples = samples['slope']
-
-        # 16th and 84th percentiles for 1-sigma errors
-        slope_err = np.std(slope_samples)
-
-        # Warn if alpha is positive (unphysical for scattering)
-        if alpha_fitted > 0:
-            print(
-                f"Warning: fitted alpha = {alpha_fitted:.3f} is positive (unphysical). "
-                "Scattering index should be negative."
-            )
-
-        # Evaluate at geometric mean (most stable), then scale to ref_freq
-        # linear model: log_tau = slope * log_freq + intercept
-        log_tau_at_geom_mean = alpha_fitted * np.log(freq_geom_mean) + intercept_fitted
-        tau_at_geom_mean = np.exp(np.clip(log_tau_at_geom_mean, -700, 700))
-        tau_at_ref = tau_at_geom_mean * (ref_freq / freq_geom_mean) ** alpha_fitted
-
+        cov = np.linalg.inv(design.T @ (design * w[:, None]))
+    except np.linalg.LinAlgError:
+        print("Warning: scattering-index fit is singular (all bands at one frequency?)")
         if return_details:
-            return alpha_fitted, tau_at_ref, slope_err, len(tau_values), fit_details
-        return alpha_fitted, tau_at_ref, slope_err, len(tau_values)
+            return None, None, None, 0, None
+        return None, None, None, 0
+    alpha_fitted, intercept_fitted = cov @ (design.T @ (w * log_tau))
+    alpha_err = float(np.sqrt(cov[0, 0]))
 
-    except Exception as e:
-        # Fallback to simple polyfit if lmfit not available or MCMC fails
-        print(f"Warning: MCMC fit issue ({e}), falling back to polyfit")
-        try:
-            coeffs = np.polyfit(log_freq, log_tau, 1)
-            alpha_fitted = coeffs[0]
-            c_fitted = coeffs[1]
+    if alpha_fitted > 0:
+        print(
+            f"Warning: fitted alpha = {alpha_fitted:.3f} is positive (unphysical). "
+            "Scattering index should be negative."
+        )
 
-            # Warn if alpha is positive (unphysical for scattering)
-            if alpha_fitted > 0:
-                print(
-                    f"Warning: fitted alpha = {alpha_fitted:.3f} is positive (unphysical). "
-                    "Scattering index should be negative."
-                )
+    # Evaluate at the geometric-mean frequency (best constrained), then scale to ref_freq
+    log_tau_at_geom_mean = alpha_fitted * np.log(freq_geom_mean) + intercept_fitted
+    tau_at_geom_mean = np.exp(np.clip(log_tau_at_geom_mean, -700, 700))
+    tau_at_ref = tau_at_geom_mean * (ref_freq / freq_geom_mean) ** alpha_fitted
 
-            # Evaluate at geometric mean (most stable), then scale to ref_freq
-            # polyfit returns coeffs[0] * x + coeffs[1], i.e. alpha * log_freq + c
-            log_tau_at_geom_mean = alpha_fitted * np.log(freq_geom_mean) + c_fitted
-            tau_at_geom_mean = np.exp(np.clip(log_tau_at_geom_mean, -700, 700))
-            tau_at_ref = tau_at_geom_mean * (ref_freq / freq_geom_mean) ** alpha_fitted
-
-            # Simple error estimate
-            log_tau_fit = np.polyval(coeffs, log_freq)
-            residuals = log_tau - log_tau_fit
-            rms_residual = np.sqrt(np.mean(residuals ** 2))
-            alpha_err = rms_residual * np.sqrt(len(log_freq)) / np.sqrt(
-                np.sum((log_freq - np.mean(log_freq)) ** 2)
-            )
-
-            if return_details:
-                return alpha_fitted, tau_at_ref, alpha_err, len(tau_values), fit_details
-            return alpha_fitted, tau_at_ref, alpha_err, len(tau_values)
-        except Exception as e2:
-            print(f"Warning: polyfit fallback also failed: {e2}")
-            if return_details:
-                return None, None, None, 0, None
-            return None, None, None, 0
+    if return_details:
+        return float(alpha_fitted), float(tau_at_ref), alpha_err, len(tau_values), fit_details
+    return float(alpha_fitted), float(tau_at_ref), alpha_err, len(tau_values)
