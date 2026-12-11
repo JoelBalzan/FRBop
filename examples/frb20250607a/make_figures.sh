@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Rebuild every figure of the FRB 20250607A paper: FRBop, plus FIRES for the lv and qu figures.
+# Rebuild every figure of the FRB 20250607A paper: FRBop, FIRES for the lv and qu figures, and the two standalone
+# scripts here (which use FRBop's plotting style) for the simulation figures.
 #
 #   FRB_OBS=/path/to/spectra2.8k FRB_FIGS=/path/to/output ./make_figures.sh [figure ...]
 #
@@ -8,8 +9,8 @@
 # FRB_FIGS  output folder (default ./paper_figures); the figures land there under their paper file names,
 #           intermediate products in $FRB_FIGS/work
 # The two simulation figures also need the FIRES products (made outside FRBop):
-# FRB_SIMS        folder with thin/<scenario>_s<seed>/perbin.json and screens/... (sim_compare.toml)
-# FRB_PROFILES    noiseless thin-screen profiles, <scenario>_s<seed>/mean_ds.npy (sim_intrinsic.toml)
+# FRB_SIMS        folder with thin/<scenario>_s<seed>/perbin.json and screens/... (plot_sim_comparison.py)
+# FRB_PROFILES    noiseless thin-screen profiles, <scenario>_s<seed>/mean_ds.npy (plot_sim_intrinsic.py)
 # FRB_PROFILES_TU the same for the thick-screen and uniform-medium kernels
 #
 # With no arguments every figure is made; otherwise only the named ones, from:
@@ -106,7 +107,7 @@ if want sim_comparison; then
   run frbop rm-evol "$D/FRB_250607_ds.npy" "${CUBE[@]}" --flag "$D/flagged_channels.npy" --window-idx 340 874 \
       --n-bins 12 --fit-start -1.43 --tail -0.2 3.6 --split-freq 919.5 --output FRB_250607_rm_evolution --no-plot
   : "${FRB_SIMS:?set FRB_SIMS for sim_comparison}"
-  run frbop sim-plot compare "$HERE/sim_compare.toml" -o "$FRB_FIGS/FRB_250607_sim_comparison.pdf"
+  run python "$HERE/plot_sim_comparison.py" "$FRB_FIGS/FRB_250607_sim_comparison.pdf"
 fi
 
 # Fig. sim intrinsic: intrinsic vs scattered C2 per scenario, with fits to the observed subband PAs (L S/N >= 8)
@@ -115,7 +116,7 @@ if want sim_intrinsic; then
   run frbop scatt "$D/FRB_250607_ds.npy" "${CUBE[@]}" --peak-indices 491 880 --freq-bands 4 --fit-index \
       --pa-joint-fit --pa-decimate 8 --pa-tail-window -0.31 1.98 --no-post-emission-line --output subband.pdf
   : "${FRB_PROFILES:?set FRB_PROFILES for sim_intrinsic}" "${FRB_PROFILES_TU:?set FRB_PROFILES_TU for sim_intrinsic}"
-  run frbop sim-plot intrinsic "$HERE/sim_intrinsic.toml" -o "$FRB_FIGS/FRB_250607_sim_intrinsic.pdf"
+  run python "$HERE/plot_sim_intrinsic.py" "$FRB_FIGS/FRB_250607_sim_intrinsic.pdf"
 fi
 
 echo "Figures in $FRB_FIGS"

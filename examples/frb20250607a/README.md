@@ -1,7 +1,8 @@
 # FRB 20250607A paper figures
 
-`make_figures.sh` rebuilds every figure of the paper (under a minute). Ten come from FRBop; the I/L/V and Q/L, U/L
-figures come from FIRES (`fires` must be on the PATH for the `lv` and `qu` targets):
+`make_figures.sh` rebuilds every figure of the paper (under a minute). Eight come from FRBop commands, the two simulation
+figures from the standalone scripts `plot_sim_comparison.py` and `plot_sim_intrinsic.py` here, and the I/L/V and
+Q/L, U/L figures from FIRES (`fires` must be on the PATH for the `lv` and `qu` targets):
 
 ```bash
 FRB_OBS=/mnt/Storage/craft_frb/Paper2/250607/spectra2.8k FRB_FIGS=paper_figures \
@@ -22,8 +23,8 @@ FRB_PROFILES_TU=$FRB_OBS/review_tests/sims/rerun_thick_uniform/display/profiles 
 | Burn's law (`fig: burns law main`) | `FRB_250607_peak2_burns_law.pdf` | `burns` | `frbop rm --time-avg` |
 | Poincaré tilt (`fig: poincare freq`) | `FRB_250607_poincare_tilt.pdf` | `poincare` | `frbop rm --poincare-tilt 50` |
 | Subband PA fits (`fig: PA freq`) | `scattering_fit_pa_joint_fit.pdf` | `pa_joint` | `frbop scatt --pa-joint-fit` |
-| Simulated vs observed PA/RM (`fig: sims`) | `FRB_250607_sim_comparison.pdf` | `sim_comparison` | `frbop rm-evol`, then `frbop sim-plot compare sim_compare.toml` |
-| Intrinsic vs scattered (`fig: sim intrinsic`) | `FRB_250607_sim_intrinsic.pdf` | `sim_intrinsic` | `frbop scatt --pa-joint-fit`, then `frbop sim-plot intrinsic sim_intrinsic.toml` |
+| Simulated vs observed PA/RM (`fig: sims`) | `FRB_250607_sim_comparison.pdf` | `sim_comparison` | `frbop rm-evol`, then `python plot_sim_comparison.py` |
+| Intrinsic vs scattered (`fig: sim intrinsic`) | `FRB_250607_sim_intrinsic.pdf` | `sim_intrinsic` | `frbop scatt --pa-joint-fit`, then `python plot_sim_intrinsic.py` |
 | Q/L, U/L dynamic spectra (`fig:QU`, appendix) | `FRB_250607_htr_t_0.0_QU.pdf` | `qu` | `fires -p qu` (FIRES) |
 
 The full option lists are in `make_figures.sh`.

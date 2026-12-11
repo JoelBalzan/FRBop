@@ -13,7 +13,6 @@ COMMANDS = {
     "scint": ("Scintillation fit", "frbop.scop.fit_frb_scintillation"),
     "scatt": ("Scattering timescale fit", "frbop.scop.fit_scattering_timescale"),
     "scatt-joint": ("Joint multi-component scattering fit", "frbop.scop.joint_scattering"),
-    "sim-plot": ("Figures comparing forward-modelled bursts with the data", "frbop.simop.sim_plots"),
     "sn": ("S/N optimization", "frbop.snop.snop_cli"),
 }
 

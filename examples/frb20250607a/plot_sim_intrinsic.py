@@ -1,61 +1,65 @@
-"""Figures comparing forward-modelled bursts with the data (``frbop sim-plot``).
+"""FRB 20250607A Figure "fig: sim intrinsic" (FRB_250607_sim_intrinsic.pdf): intrinsic vs scattered C2 per scenario.
 
-The simulations themselves (FIRES) and their noise realisations are made outside FRBop; these commands plot
-their products next to the observed values, measured with the same FRBop code.
+Left: the intrinsic (pre-scattering) two-Gaussian profile and frequency-independent PA used as the FIRES input.
+Right: the scattered noiseless FIRES simulation (band-averaged I, and PAs in equal subbands over a time gate,
+decimated), with the observed band-averaged I and straight-line fits to the observed subband PAs over the tail
+window (from the ``*_pa_joint_fit.npz`` that ``frbop scatt --pa-joint-fit`` writes).
 
-``compare``: small multiples of the 12-bin pipeline (``frbop rm-evol``) per scenario. Columns are groups of
-scenarios, rows are the band-averaged PA, the PA after derotating each bin by its own RM, and the RM. Black
-points: the observed ``frbop rm-evol`` .json; coloured line and band: median and 16-84th percentiles over all
-noise realisations of a scenario (``perbin.json`` files, each ``{"trials": [<rm-evol style dict>, ...]}``; a
-plain rm-evol .json counts as one realisation). Every curve is offset to zero weighted mean over the tail
-window first.
-
-``intrinsic``: for each scenario, the intrinsic (pre-scattering) profile and frequency-independent PA of a
-two-Gaussian model (left) and the scattered noiseless simulation (right: band-averaged I, and PAs in equal
-subbands over a time gate, decimated), with the observed band-averaged I and straight-line fits to the
-observed subband PAs over the tail window (from the ``*_pa_joint_fit.npz`` that ``frbop scatt --pa-joint-fit``
-writes).
-
-Both read a TOML layout; environment variables in its paths are expanded, and relative paths are relative to
-the TOML file. See the FRB 20250607A examples in
-``examples/frb20250607a/`` of the FRBop repository.
+Paths come from $FRB_OBS (data), $FRB_FIGS (work products of make_figures.sh), $FRB_PROFILES and $FRB_PROFILES_TU
+(noiseless thin-screen and thick/uniform profiles, <scenario>_s<seed>/mean_ds.npy).
+Usage: python plot_sim_intrinsic.py FRB_250607_sim_intrinsic.pdf
 """
 
-from __future__ import annotations
-
 import argparse
-import glob
-import json
 import os
 import pickle
-from typing import Optional, Sequence
 
-import matplotlib.pyplot as plt
-import numpy as np
-from matplotlib.lines import Line2D
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python < 3.11
-    import tomli as tomllib
+from frbop.utils.plotting import IBM_PALETTE, pub_width, savefig, set_pub_col, set_pub_style  # noqa: E402
 
-from frbop.utils.plotting import IBM_PALETTE, pub_width, savefig, set_pub_col, set_pub_style
+CFG = dict(
+    pub_col=1, height_ratio=1.13,
+    gate=(491, 880),        # time bins of the subband PAs (C2)
+    decimate=8, n_sub=4,
+    tail=(-0.31, 1.98),     # subband-PA tail window (ms), as Figure "fig: PA freq"
+    t_post=-0.21,           # end of the intrinsic emission (ms; frbop scatt-joint post_emission_t)
+    xlim=(-1.7, 3.6),
+    observed=dict(
+        cube="$FRB_OBS/FRB_250607_ds.npy", freq="$FRB_OBS/FRB_250607_htr_freq.npy",
+        time="$FRB_OBS/FRB_250607_htr_time.npy", flag="$FRB_OBS/flagged_channels.npy",
+        # subband PAs of the data: frbop scatt --pa-joint-fit at the default --pa-snr-min 8 (make_figures.sh)
+        subband="$FRB_FIGS/work/subband/subband_pa_joint_fit.npz"),
+    model=dict(             # intrinsic C2 used as the FIRES input
+        mu=[-0.966, -0.548], sigma=0.266 / 2.3548, amp=[1.0, 0.85],
+        dpa=-60.0,          # PA ramp (deg/ms) of the 'ramp' rows
+        phase0=-0.757,      # ramp reference time (ms)
+        offset_deg=-30.0),  # PA of the second sub-pulse in the 'offset' row
+    row=[
+        dict(title=r"Scenario 1a: PA ramp $-60^\circ$ ms$^{-1}$, thin screen", kind="ramp",
+             profile="$FRB_PROFILES/paswing60_s22"),
+        dict(title=r"Scenario 1b: sub-pulse PA offset $-30^\circ$, thin screen", kind="offset",
+             profile="$FRB_PROFILES/subpa30_s23"),
+        dict(title=r"Scenario 2: constant PA, $d{\rm RM}/dt_{\rm d}=-1.0$ rad m$^{-2}$ ms$^{-1}$, thin screen",
+             kind="const", profile="$FRB_PROFILES/drm10_s26"),
+        dict(title=r"Scenario 3a: PA ramp $-60^\circ$ ms$^{-1}$, thick screen", kind="ramp",
+             profile="$FRB_PROFILES_TU/paswing60_thick_s22"),
+        dict(title=r"Scenario 3b: PA ramp $-60^\circ$ ms$^{-1}$, uniform medium", kind="ramp",
+             profile="$FRB_PROFILES_TU/paswing60_uniform_s22"),
+    ],
+)
 
 
-def _colour(c):
-    return IBM_PALETTE[c] if isinstance(c, int) else c
-
-
-def _path(base, p):
-    """Layout path: environment variables ($FRB_OBS, ...) and ~ expanded, then relative to the layout file."""
+def _path(p):
+    """Environment variables ($FRB_OBS, ...) and ~ expanded."""
     p = os.path.expanduser(os.path.expandvars(p))
     if "$" in p:
-        raise SystemExit(f"sim-plot: unset environment variable in layout path {p!r}")
-    return p if os.path.isabs(p) else os.path.join(base, p)
-
-
-def _unwrap_pa(y):
-    return np.rad2deg(np.unwrap(np.deg2rad(np.asarray(y, float)) * 2) / 2)
+        raise SystemExit(f"unset environment variable in path {p!r}")
+    return p
 
 
 def _save(fig, out, png_dpi):
@@ -66,72 +70,6 @@ def _save(fig, out, png_dpi):
     plt.close(fig)
 
 
-# -------------------------------------------------------------------------------------------- compare
-def _load_trials(path):
-    d = json.load(open(path))
-    return d["trials"] if "trials" in d else [d]
-
-
-def tail_offset_curves(d, tail):
-    """Band-averaged PA, derotated PA and RM per bin, each minus its weighted mean over the tail window
-    (PA weights from the derotated-PA errors, as for the observed curve). Returns (t, [3 curves], [3 errors])."""
-    tb = np.asarray(d["bin_t_ms"], float)
-    pa, pc, rm = _unwrap_pa(d["bin_pa"]), _unwrap_pa(d["bin_pa_corr"]), np.asarray(d["bin_rm"], float)
-    epc, erm = np.asarray(d["bin_pa_corr_err"], float), np.asarray(d["bin_rm_err"], float)
-    tw = (tb > tail[0]) & (tb < tail[1])
-
-    def ref(y, e):
-        return np.sum(y[tw] / e[tw] ** 2) / np.sum(1 / e[tw] ** 2)
-
-    return tb, [pa - ref(pa, epc), pc - ref(pc, epc), rm - ref(rm, erm)], [np.asarray(d["bin_pa_err"], float), epc, erm]
-
-
-def plot_compare(cfg, base, out, png_dpi=200):
-    tail, c2 = tuple(cfg.get("tail", (-0.2, 3.6))), float(cfg.get("c2_start", -1.43))
-    cols = cfg["column"]
-    set_pub_col(cfg.get("pub_col", 1))
-    set_pub_style()
-    w = pub_width()
-    fig, axs = plt.subplots(3, len(cols), figsize=(w, w * cfg.get("height_ratio", 0.7)), sharex=True, sharey="row",
-                            gridspec_kw=dict(hspace=0, wspace=0), squeeze=False)
-    to, yo, eo = tail_offset_curves(_load_trials(_path(base, cfg["observed"]))[0], tail)
-    mo = to > c2
-    for j, col in enumerate(cols):
-        axs[0, j].set_title(col.get("title", ""), fontsize=7.5)
-        for i in range(3):
-            axs[i, j].axvspan(*tail, color="0.5", alpha=0.08, lw=0)
-            axs[i, j].grid(True, alpha=0.3)
-            axs[i, j].errorbar(to[mo], yo[i][mo], eo[i][mo], fmt="o", color="k", ms=2.8, lw=0.8, capsize=0, zorder=5,
-                               label="Observed" if (i == 0 and j == 0) else None)
-        for run in col.get("run", []):
-            files = sorted(glob.glob(_path(base, run["glob"])))
-            if not files:
-                raise SystemExit(f"sim-plot compare: no files match {run['glob']}")
-            Y = [[], [], []]
-            for p in files:
-                for d in _load_trials(p):
-                    tb, ys, _ = tail_offset_curves(d, tail)
-                    for i in range(3):
-                        Y[i].append(ys[i])
-            print(f"  {run['label']}: {len(Y[0])} realisations from {len(files)} file(s)")
-            m, colr = tb > c2, _colour(run.get("colour", 0))
-            for i in range(3):
-                a = np.array(Y[i])
-                lo, hi = np.nanpercentile(a, [16, 84], 0)
-                axs[i, j].fill_between(tb[m], lo[m], hi[m], color=colr, alpha=0.25, lw=0)
-                axs[i, j].plot(tb[m], np.nanmedian(a, 0)[m], color=colr, lw=1.3, label=run["label"] if i == 0 else None)
-        axs[0, j].legend(loc="lower left", fontsize=6.5, frameon=False, handlelength=1.5)
-    axs[0, 0].set_ylabel(r"$\Delta$PA [deg.]")
-    axs[1, 0].set_ylabel(r"$\Delta$PA$_{\rm derot}$ [deg.]")
-    axs[2, 0].set_ylabel(r"$\Delta$RM [rad m$^{-2}$]")
-    for ax in axs[2]:
-        ax.set_xlabel("Time [ms]")
-    for i, yl in enumerate(cfg.get("ylim", [(-45, 45), (-50, 50), (-9, 9)])):
-        axs[i, 0].set_ylim(*yl)
-    _save(fig, out, png_dpi)
-
-
-# ------------------------------------------------------------------------------------------ intrinsic
 def intrinsic_model(kind, t, mu, sigma, amp, dpa=-60.0, phase0=0.0, offset_deg=-30.0):
     """Normalised intrinsic I (sum of Gaussians) and frequency-independent PA [deg]:
     'ramp' (dpa deg/ms about phase0), 'offset' (the last component rotated by offset_deg; Stokes-weighted PA of
@@ -181,9 +119,9 @@ def _load_observed_subband(path):
     return np.asarray(r["t"]), np.asarray(r["pa_deg"]), np.asarray(r["pa_err_deg"])
 
 
-def plot_intrinsic(cfg, base, out, png_dpi=150):
+def plot_intrinsic(cfg, out, png_dpi=None):
     obs = cfg["observed"]
-    t_obs, f_obs = np.load(_path(base, obs["time"])), np.load(_path(base, obs["freq"]))
+    t_obs, f_obs = np.load(_path(obs["time"])), np.load(_path(obs["freq"]))
     md = cfg["model"]
     gate, dec, nsub = tuple(cfg.get("gate", (491, 880))), int(cfg.get("decimate", 8)), int(cfg.get("n_sub", 4))
     tail, t_post = tuple(cfg.get("tail", (-0.31, 1.98))), cfg.get("t_post", None)
@@ -194,9 +132,9 @@ def plot_intrinsic(cfg, base, out, png_dpi=150):
     set_pub_style()
 
     # observed band-averaged I (flagged channels NaN, off-pulse median removed)
-    I_obs = np.load(_path(base, obs["cube"]), mmap_mode="r")[0].astype(float)
+    I_obs = np.load(_path(obs["cube"]), mmap_mode="r")[0].astype(float)
     if obs.get("flag"):
-        flag = np.load(_path(base, obs["flag"]))
+        flag = np.load(_path(obs["flag"]))
         if flag.dtype == bool and flag.size == I_obs.shape[0]:
             I_obs[flag] = np.nan
         else:
@@ -204,7 +142,7 @@ def plot_intrinsic(cfg, base, out, png_dpi=150):
     I_obs = np.nanmean(I_obs, 0)
     I_obs -= np.nanmedian(I_obs[t_obs < obs.get("offpulse_before", -6.0)])
     # observed subband PA straight-line fits over the tail window
-    to, pao, eo = _load_observed_subband(_path(base, obs["subband"]))
+    to, pao, eo = _load_observed_subband(_path(obs["subband"]))
     w = (to >= tail[0] - 1e-9) & (to <= tail[1] + 1e-9)
     ref_o = np.nansum(pao[w] / eo[w] ** 2) / np.nansum(1 / eo[w] ** 2)
     obs_fit = []
@@ -241,7 +179,7 @@ def plot_intrinsic(cfg, base, out, png_dpi=150):
         aP0.text(0.97, 0.9, note, transform=aP0.transAxes, ha="right", va="top", fontsize=6.5)
         aP0.set_ylim(-45, 45)
         aP0.set_yticks([-30, 0, 30])
-        prof = _path(base, row["profile"])
+        prof = _path(row["profile"])
         ds = np.load(os.path.join(prof, "mean_ds.npy") if os.path.isdir(prof) else prof).astype(float)
         tc, pas, fr, Ib = subband_pa(ds, f_obs.copy(), t_obs, gate, dec, nsub)
         Ib = Ib / np.nanmax(Ib)
@@ -293,24 +231,12 @@ def plot_intrinsic(cfg, base, out, png_dpi=150):
     _save(fig, out, png_dpi)
 
 
-# ------------------------------------------------------------------------------------------------ CLI
-def build_parser():
-    ap = argparse.ArgumentParser(prog="frbop sim-plot", description=__doc__.split("\n\n")[0],
-                                 formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
-    ap.add_argument("figure", choices=("compare", "intrinsic"), help="Which figure")
-    ap.add_argument("layout", help="TOML layout file (relative paths in it are relative to this file)")
-    ap.add_argument("-o", "--output", required=True, help="Output figure (extension sets the format)")
-    ap.add_argument("--png-dpi", type=int, default=None,
-                    help="Also write a PNG at this dpi (default: none)")
-    return ap
-
-
-def main(argv: Optional[Sequence[str]] = None):
-    args = build_parser().parse_args(argv)
-    with open(args.layout, "rb") as fh:
-        cfg = tomllib.load(fh)
-    base = os.path.dirname(os.path.abspath(args.layout))
-    (plot_compare if args.figure == "compare" else plot_intrinsic)(cfg, base, args.output, args.png_dpi)
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("output", help="Output figure (extension sets the format)")
+    ap.add_argument("--png-dpi", type=int, default=None, help="Also write a PNG at this dpi")
+    args = ap.parse_args()
+    plot_intrinsic(CFG, args.output, args.png_dpi)
 
 
 if __name__ == "__main__":

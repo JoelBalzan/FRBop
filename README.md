@@ -46,7 +46,6 @@ frbop rm -i I.npy -q Q.npy -u U.npy --freq freq.npy
 frbop scint FRB_250607_htr_dsI.npy --freq FRB_250607_htr_freq.npy
 frbop scatt FRB_250607_htr_dsI.npy --freq FRB_250607_htr_freq.npy
 frbop sn -x xpol.npy -y ypol.npy -p parameters.txt
-frbop sim-plot compare layout.toml -o sims.pdf
 ```
 
 ## Paper figures
