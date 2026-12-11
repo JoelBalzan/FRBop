@@ -50,8 +50,8 @@ frbop sn -x xpol.npy -y ypol.npy -p parameters.txt
 
 ## Paper figures
 
-`examples/frb20250607a/make_figures.sh` rebuilds every figure of the FRB 20250607A paper; its README lists
-which command makes which figure.
+`paper/frb20250607a/` holds the scripts that rebuild every figure of the FRB 20250607A paper and says which
+command makes which figure. They need the paper's data and FIRES products, so they are not general examples.
 
 ## DM optimisation and SHRINE-II
 

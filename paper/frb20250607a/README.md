@@ -1,5 +1,9 @@
 # FRB 20250607A paper figures
 
+Reproduction scripts for the paper, not general examples: they need the paper's data (the CRAFT `spectra2.8k`
+products) and the FIRES simulation outputs, which are not in this repository. Point the environment variables
+below at them.
+
 `make_figures.sh` rebuilds every figure of the paper (under a minute). Eight come from FRBop commands, the two simulation
 figures from the standalone scripts `plot_sim_comparison.py` and `plot_sim_intrinsic.py` here, and the I/L/V and
 Q/L, U/L figures from FIRES (`fires` must be on the PATH for the `lv` and `qu` targets):
