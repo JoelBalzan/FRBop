@@ -378,7 +378,14 @@ def main(argv=None):
     out = dict(screen=fit.screen, n_comp=fit.n_comp, nu_ref=nu_ref, nu_c=nu_c.tolist(), tau_ref=fit.tau_ref, e_tau=fit.e_tau,
                alpha=fit.alpha, e_alpha=fit.e_alpha, chi2=fit.chi2, dof=fit.dof,
                mu=fit.mu.tolist(), sigma=fit.sig.tolist(), tau_sub=tk.tolist(), e_tau_sub=etk.tolist(),
-               intrinsic_fwhm=fwhm, intrinsic_extent10=ten)
+               intrinsic_fwhm=fwhm, intrinsic_extent10=ten,
+               amps_mean=fit.amps.mean(0).tolist(), extent_comps=[int(i) for i in ext_idx])
+    try:
+        from frbop.scop.post_emission import post_emission_time
+        out["post_emission_t"] = post_emission_time(fit.mu, fit.sig, out["amps_mean"], 0.01, ext_idx)
+        say(f"  intrinsic profile of comps {ext_idx} falls below 1% of its peak at t = {out['post_emission_t']:+.3f} ms")
+    except ValueError:
+        pass
 
     if args.compare and fit.n_comp > 1:
         simple = fit_joint(t, prof, err, nu_c, comps[:-1], nu_ref, args.tau0, args.alpha0, screen=args.screen)

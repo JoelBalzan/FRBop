@@ -13,6 +13,7 @@ from frbop.scop.plotting import (plot_pa_joint_fit, plot_pa_summary,
                                  plot_subband_diagnostic,
                                  plot_subband_diagnostic_pa, plot_subband_pa)
 from frbop.scop.pa_joint import subband_pa_joint_fit
+from frbop.scop.post_emission import from_joint_json, from_single_gaussian
 from frbop.scop.scattering_index import fit_scattering_index_from_frequencies
 from frbop.utils.peaks import (parse_peak_index_pairs,
                                split_frequency_bands_equal,
@@ -21,6 +22,73 @@ from frbop.utils.stokes_npz import read_stokes_npz
 from frbop.utils.plotting import (pub_figsize, savefig, set_pub_col,
                                   set_pub_style)
 from frbop.utils.scrunch import rescale_peak_indices, tscrunch_array
+
+
+def _fit_pulse_profile(pulse_profile, t_burst, time):
+    """Scattered-Gaussian fit to the band-averaged on-pulse profile. Returns (popt, pcov) of
+    scattered_gaussian(t, amp, mu, sigma, tau, offset)."""
+    prof_max_idx = int(np.argmax(pulse_profile))
+    mu0 = float(t_burst[prof_max_idx])
+    p_low = np.percentile(pulse_profile, 5)
+    p_high = np.percentile(pulse_profile, 95)
+    amp0 = max(1e-6, float(p_high - p_low))
+    offset0 = float(p_low)
+    width_guess = max(float(np.abs(t_burst[-1] - t_burst[0])) / 20.0, float(np.abs(time[1] - time[0])))
+    dt_ms = float(np.abs(time[1] - time[0])) if time.size > 1 else 1e-3
+    burst_duration = float(t_burst[-1] - t_burst[0])
+    lower = [0.0, float(t_burst[0]), dt_ms * 0.5, dt_ms * 0.5, -np.inf]
+    upper = [np.inf, float(t_burst[-1]), burst_duration * 0.5, burst_duration * 0.5, np.inf]
+    return curve_fit(scattered_gaussian, t_burst, pulse_profile, p0=[amp0, mu0, width_guess, width_guess, offset0],
+                     bounds=(lower, upper), maxfev=50000)
+
+
+def _post_emission(args, burst_ds, t_burst, time):
+    """Post-emission time [ms] and a description of the model used, or (None, reason)."""
+    frac = args.post_emission_frac
+    t_single = None
+    try:
+        popt, _ = _fit_pulse_profile(np.nanmean(burst_ds, axis=0), t_burst, time)
+        t_single = from_single_gaussian(float(popt[1]), float(popt[2]), frac)
+    except Exception as e:  # noqa: BLE001
+        single_err = str(e)
+    if args.post_emission_model:
+        t_post, desc = from_joint_json(args.post_emission_model, frac)
+        msg = f"Post-emission time ({frac:g} of peak): {t_post:+.3f} ms from the {desc}"
+        if t_single is not None:
+            msg += f"; single scattered Gaussian would give {t_single:+.3f} ms"
+        print(msg)
+        return t_post, desc
+    if t_single is None:
+        print(f"Post-emission time: single scattered-Gaussian fit failed ({single_err})")
+        return None, "fit failed"
+    desc = f"single scattered Gaussian (mu = {popt[1]:+.3f} ms, sigma = {popt[2]:.3f} ms)"
+    print(f"Post-emission time ({frac:g} of peak): {t_single:+.3f} ms from the {desc}; "
+          f"pass a scatt-joint .json with --post-emission-model for a multi-component profile")
+    return t_single, desc
+
+
+def _run_pa_joint(args, sorted_bands, burst_ds, burst_ds_q, burst_ds_u, t_burst_plot, freq, ds_q_full, ds_u_full,
+                  ntime, time, fig_width):
+    """--pa-joint-fit: resolve the tail window ('post' start), fit, and plot with the post-emission marker."""
+    t_post, desc = None, None
+    win = args.pa_tail_window
+    need_post = win is not None and str(win[0]).lower() == "post"
+    if need_post or not args.no_post_emission_line:
+        t_post, desc = _post_emission(args, burst_ds, t_burst_plot, time)
+    if win is not None:
+        if need_post:
+            if t_post is None:
+                raise SystemExit("--pa-tail-window post: no post-emission time available")
+            win = (t_post, float(win[1]))
+        else:
+            win = (float(win[0]), float(win[1]))
+    res = subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst_plot, freq, ds_q_full, ds_u_full, ntime,
+                               decimate=args.pa_decimate, snr_min=args.pa_snr_min, tail_window=win)
+    if res and t_post is not None:
+        res["post_emission_t"] = t_post
+        res["post_emission_frac"] = args.post_emission_frac
+        res["post_emission_model"] = desc
+    plot_pa_joint_fit(res, fig_width, args.output, post_line=not args.no_post_emission_line)
 
 
 def main():
@@ -53,8 +121,18 @@ def main():
     parser.add_argument("--pa-joint-fit", action="store_true", help="Also fit PA_k(t) = psi0(t) + RM(t) lambda_k^2 across subbands (unsmoothed) and plot psi0(t), RM(t)")
     parser.add_argument("--pa-decimate", type=int, default=4, help="Time decimation for --pa-joint-fit (default: 4)")
     parser.add_argument("--pa-snr-min", type=float, default=8.0, help="Minimum per-subband L S/N for --pa-joint-fit samples (default: 8)")
-    parser.add_argument("--pa-tail-window", type=float, nargs=2, default=None, metavar=("T0", "T1"),
-                        help="Fixed tail window (ms) for the --pa-joint-fit slope fits (default: from the PA maximum onwards)")
+    parser.add_argument("--pa-tail-window", nargs=2, default=None, metavar=("T0", "T1"),
+                        help="Fixed tail window (ms) for the --pa-joint-fit slope fits (default: from the PA maximum onwards). "
+                             "T0 = 'post' starts the window at the post-emission time (see --post-emission-frac)")
+    parser.add_argument("--post-emission-frac", type=float, default=0.01,
+                        help="Post-emission time = first time after the last intrinsic component where the fitted intrinsic "
+                             "(unscattered) profile falls to this fraction of its peak (default 0.01); marked on the "
+                             "--pa-joint-fit plot")
+    parser.add_argument("--post-emission-model", default=None, metavar="JSON",
+                        help="frbop scatt-joint .json whose multi-component intrinsic profile defines the post-emission "
+                             "time (default: the single scattered Gaussian fitted here to the band-averaged profile)")
+    parser.add_argument("--no-post-emission-line", action="store_true",
+                        help="Do not mark the post-emission time on the --pa-joint-fit plot")
 
     args = parser.parse_args()
     args.output = with_ext(args.output, args.ext)
@@ -287,12 +365,8 @@ def main():
                 )
                 plot_pa_summary(pa_band_info, t_burst_plot, fig_width, args.output)
                 if args.pa_joint_fit:
-                    plot_pa_joint_fit(
-                        subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst_plot, freq,
-                                             ds_q_full, ds_u_full, ntime,
-                                             decimate=args.pa_decimate, snr_min=args.pa_snr_min,
-                                             tail_window=args.pa_tail_window),
-                        fig_width, args.output)
+                    _run_pa_joint(args, sorted_bands, burst_ds, burst_ds_q, burst_ds_u, t_burst_plot, freq,
+                                  ds_q_full, ds_u_full, ntime, time, fig_width)
             elif band_regions is not None and fit_details is not None and len(fit_details['freq']) > 0:
                 plot_subband_diagnostic(
                     fit_details, t_burst_plot, args.output,
@@ -311,12 +385,8 @@ def main():
                 )
                 plot_pa_summary(pa_band_info, t_burst_plot, fig_width, args.output)
                 if args.pa_joint_fit:
-                    plot_pa_joint_fit(
-                        subband_pa_joint_fit(sorted_bands, burst_ds_q, burst_ds_u, t_burst_plot, freq,
-                                             ds_q_full, ds_u_full, ntime,
-                                             decimate=args.pa_decimate, snr_min=args.pa_snr_min,
-                                             tail_window=args.pa_tail_window),
-                        fig_width, args.output)
+                    _run_pa_joint(args, sorted_bands, burst_ds, burst_ds_q, burst_ds_u, t_burst_plot, freq,
+                                  ds_q_full, ds_u_full, ntime, time, fig_width)
 
     # Frequency-integrated pulse profile and scattered-Gaussian fit for t_scatt
     pulse_profile = np.nanmean(burst_ds, axis=0)
@@ -325,30 +395,8 @@ def main():
     t_scatt_fit_err_ms = None
 
     if pulse_profile.size >= 5:
-        prof_max_idx = int(np.argmax(pulse_profile))
-        mu0 = float(t_burst[prof_max_idx])
-        p_low = np.percentile(pulse_profile, 5)
-        p_high = np.percentile(pulse_profile, 95)
-        amp0 = max(1e-6, float(p_high - p_low))
-        offset0 = float(p_low)
-        width_guess = max(float(np.abs(t_burst[-1] - t_burst[0])) / 20.0, float(np.abs(time[1] - time[0])))
-        sigma0 = width_guess
-        tau0 = width_guess
-
-        dt_ms = float(np.abs(time[1] - time[0])) if time.size > 1 else 1e-3
-        burst_duration = float(t_burst[-1] - t_burst[0])
-        lower = [0.0, float(t_burst[0]), dt_ms * 0.5, dt_ms * 0.5, -np.inf]
-        upper = [np.inf, float(t_burst[-1]), burst_duration * 0.5, burst_duration * 0.5, np.inf]
-
         try:
-            popt_t, pcov_t = curve_fit(
-                scattered_gaussian,
-                t_burst,
-                pulse_profile,
-                p0=[amp0, mu0, sigma0, tau0, offset0],
-                bounds=(lower, upper),
-                maxfev=50000,
-            )
+            popt_t, pcov_t = _fit_pulse_profile(pulse_profile, t_burst, time)
             t_scatt_fit_ms = float(popt_t[3])
             t_scatt_ref_ms = t_scatt_fit_ms * scattering_scale
             try:

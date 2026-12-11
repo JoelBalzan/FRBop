@@ -1035,13 +1035,14 @@ def plot_modulation_index(t_mod, t_profile, mod_index, mod_err, i_profile,
     plt.close(fig)
 
 
-def plot_pa_joint_fit(res, fig_width, output, n_example=4):
+def plot_pa_joint_fit(res, fig_width, output, n_example=4, post_line=True):
     """Subband PA joint fit psi_k(t) = psi0(t) + RM(t) lambda_k^2.
 
     (a) per-sample fits of the subband PAs against lambda^2 at ``n_example`` times in the window;
     (b) per-subband straight-line PA slopes over the window against lambda^2;
     (c) subband PAs (unsmoothed, decimated) with straight-line fits over the window;
     (d), (e) psi0(t) and RM(t) with straight-line fits over the window.
+    If ``res`` has ``post_emission_t`` (end of the intrinsic emission) and ``post_line``, it is marked on (c)-(e).
     """
     if not res:
         print("PA joint fit: too few samples above the L S/N threshold")
@@ -1105,6 +1106,8 @@ def plot_pa_joint_fit(res, fig_width, output, n_example=4):
         ax.plot(t[w], bk[0] + bk[1] * t[w], color=cf, linewidth=1.2, zorder=0)
     for ax in (ax0, ax1, ax2):
         ax.axvspan(res["tail_start"], res["tail_end"], color="0.5", alpha=0.08, lw=0)
+        if post_line and res.get("post_emission_t") is not None:
+            ax.axvline(res["post_emission_t"], color="0.35", ls="--", lw=0.7)
     for ax in (axa, axb, ax0, ax1, ax2):
         ax.grid(True, alpha=0.3)
     for ax, lab in zip((axa, axb, ax0, ax1, ax2), "abcde"):
@@ -1112,6 +1115,8 @@ def plot_pa_joint_fit(res, fig_width, output, n_example=4):
         ax.text(x0, 0.95, f"({lab})", transform=ax.transAxes, ha=ha, va="top", fontsize=10, weight="bold")
     ax0.set_ylabel("PA [deg.]"); ax1.set_ylabel(r"$\psi_0$ [deg.]")
     ax2.set_ylabel(r"RM [rad m$^{-2}$]"); ax2.set_xlabel("Time [ms]")
+    ax2.set_ylim(res["rm"].min() - 0.3 * (res["rm"].max() - res["rm"].min()),
+                 res["rm"].max() + 0.55 * (res["rm"].max() - res["rm"].min()))
     axb.legend(loc="lower left", ncol=1, fontsize=7, title=r"$\nu$ [MHz]", title_fontsize=7,
                handlelength=1.0, handletextpad=0.3, borderpad=0.3, labelspacing=0.2, borderaxespad=0.3, bbox_to_anchor=(0.025, 0.025))
     for ax in (ax0, ax1):
@@ -1130,6 +1135,9 @@ def plot_pa_joint_fit(res, fig_width, output, n_example=4):
                       "dpa_band_deg", "dpa_intrinsic_deg", "dpa_intrinsic_err_deg",
                       "dpa_faraday_deg", "dpa_faraday_err_deg"):
                 fh.write(f"{k} = {res[k]}\n")
+            for k in ("post_emission_t", "post_emission_frac", "post_emission_model"):
+                if k in res:
+                    fh.write(f"{k} = {res[k]}\n")
             for fv, s, e in zip(res["freq"], res["slopes_deg_per_ms"], res["slopes_err_deg_per_ms"]):
                 fh.write(f"slope {fv:.1f} MHz = {s:.3f} +/- {e:.3f} deg/ms\n")
     plt.close(fig)
