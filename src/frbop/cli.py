@@ -5,6 +5,7 @@ from typing import Sequence
 
 COMMANDS = {
     "dm": ("DM optimization", "frbop.dmop.dm_optimisation"),
+    "ds-plot": ("I/L/V and Q/L, U/L dynamic-spectrum figures", "frbop.utils.dspec_plots"),
     "ln": ("Lensing search", "frbop.lnop.lnop_cli"),
     "pa": ("PA / RVM fitting", "frbop.paop.paop_cli"),
     "rm": ("RM fitting", "frbop.rmop.rm_fitting"),
