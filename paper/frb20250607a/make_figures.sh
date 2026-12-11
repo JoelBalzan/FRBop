@@ -8,8 +8,9 @@
 #           (the data are dedispersed and derotated at RM = -428.2 rad m^-2)
 # FRB_FIGS  output folder (default ./paper_figures); the figures land there under their paper file names,
 #           intermediate products in $FRB_FIGS/work
-# The two simulation figures also need the FIRES products (made outside FRBop):
-# FRB_SIMS        folder with thin/<scenario>_s<seed>/perbin.json and screens/... (plot_sim_comparison.py)
+# The intrinsic-vs-scattered figure also needs noiseless FIRES profiles (sims/run_sims.sh profiles makes them):
+# FRB_SIMS        optional: folder with thin/<scenario>_s<seed>/perbin.json and screens/... (default: data/perbin,
+#                 the noise trials used for the paper; sims/run_sims.sh regenerates them)
 # FRB_PROFILES    noiseless thin-screen profiles, <scenario>_s<seed>/mean_ds.npy (plot_sim_intrinsic.py)
 # FRB_PROFILES_TU the same for the thick-screen and uniform-medium kernels
 #
@@ -106,7 +107,6 @@ if want sim_comparison; then
   in_dir rm_evol
   run frbop rm-evol "$D/FRB_250607_ds.npy" "${CUBE[@]}" --flag "$D/flagged_channels.npy" --window-idx 340 874 \
       --n-bins 12 --fit-start -1.43 --tail -0.2 3.6 --split-freq 919.5 --output FRB_250607_rm_evolution --no-plot
-  : "${FRB_SIMS:?set FRB_SIMS for sim_comparison}"
   run python "$HERE/plot_sim_comparison.py" "$FRB_FIGS/FRB_250607_sim_comparison.pdf"
 fi
 

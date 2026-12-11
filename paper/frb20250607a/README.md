@@ -1,8 +1,8 @@
 # FRB 20250607A paper figures
 
 Reproduction scripts for the paper, not general examples: they need the paper's data (the CRAFT `spectra2.8k`
-products) and the FIRES simulation outputs, which are not in this repository. Point the environment variables
-below at them.
+products), which is not in this repository, and for one figure noiseless FIRES profiles that `sims/run_sims.sh`
+makes. Point the environment variables below at them.
 
 `make_figures.sh` rebuilds every figure of the paper (under a minute). Eight come from FRBop commands, the two simulation
 figures from the standalone scripts `plot_sim_comparison.py` and `plot_sim_intrinsic.py` here, and the I/L/V and
@@ -10,7 +10,6 @@ Q/L, U/L figures from FIRES (`fires` must be on the PATH for the `lv` and `qu` t
 
 ```bash
 FRB_OBS=/mnt/Storage/craft_frb/Paper2/250607/spectra2.8k FRB_FIGS=paper_figures \
-FRB_SIMS=$FRB_OBS/review_tests/forward_model_comments/fig9_allreal \
 FRB_PROFILES=$FRB_OBS/review_tests/sims/rerun_rvm_per_frb/display_profiles \
 FRB_PROFILES_TU=$FRB_OBS/review_tests/sims/rerun_thick_uniform/display/profiles \
 ./make_figures.sh            # or name figures: ./make_figures.sh lv pa_joint
@@ -37,6 +36,26 @@ Notes:
 
 * The subband PA figure marks the post-emission time from the joint fit (`--post-emission-model`, −0.21 ms), as its
   caption says. Without that option `frbop scatt` uses a single scattered Gaussian (+0.11 ms).
-* The simulation figures plot FIRES products made outside FRBop: the per-seed noise trials measured with the
-  12-bin pipeline (`perbin.json`, from `review_tests/forward_model_comments/fig9_allreal/run.sh`) and the
-  noiseless profiles (`mean_ds.npy`). The observed side of both figures is computed here.
+* The simulation figures plot FIRES products. `data/perbin/` holds the noise trials of the comparison figure as used
+  in the paper (one `perbin.json` per scenario and microshot seed, 25 realisations each, with the `fires.toml` where
+  it was kept), so that figure needs only the data. The intrinsic figure also needs five noiseless profiles
+  (~270 MB, not committed).
+
+## Regenerating the simulations
+
+`sims/run_sims.sh` remakes both from scratch with FIRES (commit 8c09011 for the paper) and FRBop:
+
+```bash
+FRB_OBS=/mnt/Storage/craft_frb/Paper2/250607/spectra2.8k SIM_OUT=sims_out FIRES_SRC=~/Documents/GitHub/FIRES/src \
+  sims/run_sims.sh            # or one step: perbin | profiles
+```
+
+* `perbin`: noiseless profiles for microshot seeds 7-10 of Scenarios 1a, 1b and 2 (thin screen) and 3a, 3b (thick
+  screen, uniform medium), then 25 noise realisations of each measured with the 12-bin `rm-evol` pipeline, to
+  `sims_out/{thin,screens}` (use with `FRB_SIMS=sims_out`). About 1.5 min per profile on one core.
+* `profiles`: the five display profiles of the intrinsic figure, to `sims_out/profiles` and
+  `sims_out/profiles_tu` (use as `FRB_PROFILES` and `FRB_PROFILES_TU`).
+
+The scenarios are defined in `sims/make_sims.py`, the noise in `sims/noise_trials.py` (FIRES' own SEFD and noise
+code, at the observed S/N), the thick/uniform kernels in `sims/gen_screen.py`, and the static RM of each scenario
+in `run_sims.sh`. A rerun reproduces the committed `perbin.json` and the paper's profiles exactly.

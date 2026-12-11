@@ -1,0 +1,221 @@
+[meta]
+name = "subpa30"
+seed = 8
+version = 1
+
+[simulation.grid]
+f_start_MHz = 751.5
+f_end_MHz = 1087.5
+df_MHz = 0.12
+t_start_ms = -9.620631999999995
+t_end_ms = 11.172616
+dt_ms = 0.016688000000000258
+reference_freq_MHz = 919.5
+
+[propagation.scattering]
+index = -4.57
+screen = "thin"
+drm_dt = 0.0
+
+[propagation.rm]
+RM = 0.83
+order = "pre"
+
+[propagation.derotate]
+enable = false
+
+[propagation.scintillation]
+enable = false
+timescale_s = 300
+bandwidth_Hz = 710000.0
+derive_from_tau = false
+N_images = 5000
+theta_extent = 3.0
+return_field = false
+
+[emission]
+model = "psn"
+
+[emission.rvm_swing]
+enable = false
+alpha_deg = 45.0
+beta_deg = 5.0
+period_ms = 1.0
+phase0_ms = 0.0
+psi0_deg = 0.0
+
+[[emission.components]]
+t0_ms = -3.713
+width_ms = 0.53
+amplitude_Jy = 0.18
+spectral_index = -1.0
+tau_ms = 1.575
+dm = 0.0
+rm = 0.0
+pa_deg = 0.0
+lfrac = 0.97
+vfrac = 0.02
+dpa_deg_per_ms = 0.0
+band_centre_MHz = 0.0
+band_width_MHz = 0.0
+
+[emission.components.microshots]
+N = 1000
+width_frac_low = 0.05
+width_frac_high = 0.2
+
+[emission.components.microshot_scatter]
+t0_sigma_ms = 0.0
+width_sigma_ms = 0.0
+amplitude_sigma = 0.0
+spectral_index_sigma = 0.0
+tau_sigma_ms = 0.0
+dm_sigma = 0.0
+rm_sigma = 3.5
+pa_sigma_deg = 0.0
+lfrac_sigma = 0.0
+vfrac_sigma = 0.0
+dpa_sigma = 0.0
+band_centre_sigma = 0.0
+band_width_sigma = 0.0
+
+[emission.components.amplitude_distribution]
+type = "normal"
+
+[emission.components.amplitude_distribution.powerlaw]
+alpha = 3.0
+xmin_scale = 0.01
+xmax_scale = 1.0
+
+[emission.components.amplitude_distribution.lognormal]
+sigma = 0.3
+
+[emission.components.amplitude_distribution.uniform]
+low_scale = 0.0
+high_scale = 2.0
+
+[[emission.components]]
+t0_ms = -0.966
+width_ms = 0.266
+amplitude_Jy = 1.0
+spectral_index = 2.6
+tau_ms = 1.575
+dm = 0.0
+rm = 0.0
+pa_deg = 0.0
+lfrac = 0.97
+vfrac = 0.15
+dpa_deg_per_ms = 0.0
+band_centre_MHz = 0.0
+band_width_MHz = 0.0
+
+[emission.components.microshots]
+N = 1000
+width_frac_low = 0.05
+width_frac_high = 0.2
+
+[emission.components.microshot_scatter]
+t0_sigma_ms = 0.0
+width_sigma_ms = 0.0
+amplitude_sigma = 0.0
+spectral_index_sigma = 0.0
+tau_sigma_ms = 0.0
+dm_sigma = 0.0
+rm_sigma = 3.5
+pa_sigma_deg = 0.0
+lfrac_sigma = 0.0
+vfrac_sigma = 0.0
+dpa_sigma = 0.0
+band_centre_sigma = 0.0
+band_width_sigma = 0.0
+
+[emission.components.amplitude_distribution]
+type = "normal"
+
+[emission.components.amplitude_distribution.powerlaw]
+alpha = 3.0
+xmin_scale = 0.01
+xmax_scale = 1.0
+
+[emission.components.amplitude_distribution.lognormal]
+sigma = 0.3
+
+[emission.components.amplitude_distribution.uniform]
+low_scale = 0.0
+high_scale = 2.0
+
+[[emission.components]]
+t0_ms = -0.548
+width_ms = 0.266
+amplitude_Jy = 0.85
+spectral_index = 2.6
+tau_ms = 1.575
+dm = 0.0
+rm = 0.0
+pa_deg = -30.0
+lfrac = 0.97
+vfrac = 0.15
+dpa_deg_per_ms = 0.0
+band_centre_MHz = 0.0
+band_width_MHz = 0.0
+
+[emission.components.microshots]
+N = 1000
+width_frac_low = 0.05
+width_frac_high = 0.2
+
+[emission.components.microshot_scatter]
+t0_sigma_ms = 0.0
+width_sigma_ms = 0.0
+amplitude_sigma = 0.0
+spectral_index_sigma = 0.0
+tau_sigma_ms = 0.0
+dm_sigma = 0.0
+rm_sigma = 3.5
+pa_sigma_deg = 0.0
+lfrac_sigma = 0.0
+vfrac_sigma = 0.0
+dpa_sigma = 0.0
+band_centre_sigma = 0.0
+band_width_sigma = 0.0
+
+[emission.components.amplitude_distribution]
+type = "normal"
+
+[emission.components.amplitude_distribution.powerlaw]
+alpha = 3.0
+xmin_scale = 0.01
+xmax_scale = 1.0
+
+[emission.components.amplitude_distribution.lognormal]
+sigma = 0.3
+
+[emission.components.amplitude_distribution.uniform]
+low_scale = 0.0
+high_scale = 2.0
+
+[analysis]
+buffer_fraction = 1.0
+
+[analysis.sweep]
+enable = false
+mode = "none"
+
+[analysis.sweep.parameter]
+component = 0
+name = "tau_ms"
+start = 0.0
+stop = 1.0
+step = 1.0
+
+[observation]
+sefd = 0
+target_snr = 0.0
+baseline_correct = false
+
+[numerics]
+n_cpus = 1
+nseed = 1
+
+[output]
+directory = "output"

@@ -3,11 +3,11 @@
 Columns are groups of scenarios, rows the band-averaged PA, the PA after derotating each bin by its own RM, and the
 RM. Black points: the observed ``frbop rm-evol`` .json; coloured line and band: median and 16-84th percentiles over
 all noise realisations of a scenario (``perbin.json`` files, each ``{"trials": [<rm-evol style dict>, ...]}``, made
-with FIRES by review_tests/forward_model_comments/fig9_allreal/run.sh). Every curve is offset to zero weighted mean
+with FIRES by sims/run_sims.sh). Every curve is offset to zero weighted mean
 over the tail window first.
 
 Paths come from $FRB_FIGS (for the rm-evol .json, see make_figures.sh) and $FRB_SIMS (the folder with thin/ and
-screens/). Usage: python plot_sim_comparison.py FRB_250607_sim_comparison.pdf
+screens/; default data/perbin next to this script, the trials used for the paper). Usage: python plot_sim_comparison.py FRB_250607_sim_comparison.pdf
 """
 
 import argparse
@@ -21,6 +21,10 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 from frbop.utils.plotting import IBM_PALETTE, pub_width, savefig, set_pub_col, set_pub_style  # noqa: E402
+
+# The per-seed noise trials used for the paper are committed in data/perbin; set FRB_SIMS to use others
+# (e.g. the output of sims/run_sims.sh).
+os.environ.setdefault("FRB_SIMS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "perbin"))
 
 CFG = dict(
     observed="$FRB_FIGS/work/rm_evol/FRB_250607_rm_evolution.json",   # frbop rm-evol output
