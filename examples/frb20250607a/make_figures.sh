@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuild every figure of the FRB 20250607A paper with FRBop.
+# Rebuild every figure of the FRB 20250607A paper: FRBop, plus FIRES for the lv and qu figures.
 #
 #   FRB_OBS=/path/to/spectra2.8k FRB_FIGS=/path/to/output ./make_figures.sh [figure ...]
 #
@@ -30,12 +30,17 @@ want() { [ ${#TARGETS[@]} -eq 0 ] && return 0; for t in "${TARGETS[@]}"; do [ "$
 run() { echo "+ $*"; "$@"; }
 in_dir() { mkdir -p "$W/$1"; cd "$W/$1"; }
 
-# Fig. htr_plot3: I/L/V profile and dynamic spectrum (0.167 ms, 0.96 MHz); Fig. QU (appendix): Q/L, U/L (0.334 ms, 12 MHz)
+# Fig. htr_plot3: I/L/V profile and dynamic spectrum (0.167 ms, 0.96 MHz); Fig. QU (appendix): Q/L, U/L (0.334 ms, 12 MHz).
+# These two are made with FIRES (not FRBop), using fires.toml and plotparams.toml in $FRB_OBS
+# (plotparams: t_scrunch = 10, f_scrunch = 8). Scrunch QU with --override-plot, not -ts/-fs.
 if want lv || want qu; then
-  in_dir dspec
-  run frbop ds-plot -c "$D/FRB_250607_ds.npy" "${CUBE[@]}" --mode lv qu -ts 10 -fs 8 --qu-t-scrunch 20 --qu-f-scrunch 100 \
-      --component 321 482 --component 491 880 --label-dx 0 -0.15 --pub-col 2 -o FRB_250607_htr_t_0.0 --ext pdf
-  cp FRB_250607_htr_t_0.0_LV.pdf FRB_250607_htr_t_0.0_QU.pdf "$FRB_FIGS/"
+  in_dir fires
+  FIRES=(-f FRB_250607_htr --obs-data "$D" -v -o . --config-dir "$D" --override-param "tau=0" --pub-col 2)
+  if want lv; then run fires -p lv "${FIRES[@]}"; cp FRB_250607_htr_t_0.0_LV.pdf "$FRB_FIGS/"; fi
+  if want qu; then
+    run fires -p qu "${FIRES[@]}" --override-plot general.t_scrunch=20 general.f_scrunch=100
+    cp FRB_250607_htr_t_0.0_QU.pdf "$FRB_FIGS/"
+  fi
 fi
 
 # Fig. scintillation (a) spectrum + power law, (b) ACF + Lorentzian: C2 FWHM gate, 5 MHz maximum lag

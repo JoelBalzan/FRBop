@@ -1,6 +1,7 @@
 # FRB 20250607A paper figures
 
-`make_figures.sh` rebuilds every figure of the paper with FRBop (all of them, in under a minute):
+`make_figures.sh` rebuilds every figure of the paper (under a minute). Ten come from FRBop; the I/L/V and Q/L, U/L
+figures come from FIRES (`fires` must be on the PATH for the `lv` and `qu` targets):
 
 ```bash
 FRB_OBS=/mnt/Storage/craft_frb/Paper2/250607/spectra2.8k FRB_FIGS=paper_figures \
@@ -10,9 +11,9 @@ FRB_PROFILES_TU=$FRB_OBS/review_tests/sims/rerun_thick_uniform/display/profiles 
 ./make_figures.sh            # or name figures: ./make_figures.sh lv pa_joint
 ```
 
-| paper figure (label) | file | target | FRBop command |
+| paper figure (label) | file | target | command |
 |---|---|---|---|
-| I/L/V and dynamic spectrum (`fig:htr_plot3`) | `FRB_250607_htr_t_0.0_LV.pdf` | `lv` | `frbop ds-plot --mode lv` |
+| I/L/V and dynamic spectrum (`fig:htr_plot3`) | `FRB_250607_htr_t_0.0_LV.pdf` | `lv` | `fires -p lv` (FIRES) |
 | Scintillation spectrum (`fig:scint_spectrum`) | `fit_scint_spectrum_powerlaw.pdf` | `scint` | `frbop scint --auto-peak-fwhm` |
 | Scintillation ACF (`fig:acf`) | `fit_scint.pdf` | `scint` | same run |
 | Time-resolved modulation index (`fig: mod idx`) | `fit_scint_modulation.pdf` | `modulation` | `frbop scint --peak-indices 491 800` |
@@ -23,7 +24,7 @@ FRB_PROFILES_TU=$FRB_OBS/review_tests/sims/rerun_thick_uniform/display/profiles 
 | Subband PA fits (`fig: PA freq`) | `scattering_fit_pa_joint_fit.pdf` | `pa_joint` | `frbop scatt --pa-joint-fit` |
 | Simulated vs observed PA/RM (`fig: sims`) | `FRB_250607_sim_comparison.pdf` | `sim_comparison` | `frbop rm-evol`, then `frbop sim-plot compare sim_compare.toml` |
 | Intrinsic vs scattered (`fig: sim intrinsic`) | `FRB_250607_sim_intrinsic.pdf` | `sim_intrinsic` | `frbop scatt --pa-joint-fit`, then `frbop sim-plot intrinsic sim_intrinsic.toml` |
-| Q/L, U/L dynamic spectra (`fig:QU`, appendix) | `FRB_250607_htr_t_0.0_QU.pdf` | `qu` | `frbop ds-plot --mode qu` |
+| Q/L, U/L dynamic spectra (`fig:QU`, appendix) | `FRB_250607_htr_t_0.0_QU.pdf` | `qu` | `fires -p qu` (FIRES) |
 
 The full option lists are in `make_figures.sh`.
 
