@@ -28,3 +28,6 @@ src/frbop/dmop/SHRINE/
 *.lprof
 *.mprof
 bash/
+
+# Test cache
+.pytest_cache/
