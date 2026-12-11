@@ -852,6 +852,9 @@ def _run_time_series(
             show_full_time=args.full_time,
             show_legends=args.legends,
             rm_fit_start_ms=args.rm_fit_start,
+            show_derot_pa=args.derot_pa and bool(args.time_bins and args.time_bins > 0),
+            derot_pa_max_err=args.derot_pa_max_err,
+            derot_pa_hide_masked=args.derot_pa_hide_masked,
         )
 
         if args.derotate_plot:

@@ -311,6 +311,27 @@ def build_parser() -> argparse.ArgumentParser:
              "t > this time in ms (as frbop rm-evol --fit-start; default: no fit)",
     )
     parser.add_argument(
+        "--derot-pa",
+        action="store_true",
+        default=False,
+        help="Time-series plot: show in the PA panel the PA of each RM time bin derotated by that "
+             "bin's own RM (referenced to lambda = 0, RM error propagated; as frbop rm-evol). "
+             "Only drawn when --time-bins is set (default: off)",
+    )
+    parser.add_argument(
+        "--derot-pa-max-err",
+        type=float,
+        default=None,
+        help="Time-series plot: draw derotated-PA points with uncertainty above this many degrees "
+             "faint, without letting them set the y-range (display only; default: no cut)",
+    )
+    parser.add_argument(
+        "--derot-pa-hide-masked",
+        action="store_true",
+        default=False,
+        help="With --derot-pa-max-err: leave the high-error derotated-PA points out instead of drawing them faint",
+    )
+    parser.add_argument(
         "-pscr", "--pa-scrunch",
         type=int,
         default=1,

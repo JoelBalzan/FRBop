@@ -33,12 +33,22 @@ def plot_rm_time_series(time_array: np.ndarray,
 						show_full_time: bool = True,
 						show_legends: bool = True,
 						rm_fit_start_ms: Optional[float] = None,
+						show_derot_pa: bool = False,
+						derot_pa_max_err: Optional[float] = None,
+						derot_pa_hide_masked: bool = False,
 						):
 	"""
 	Plot RM as a function of time.
 
 	rm_fit_start_ms : if set, overlay the weighted straight-line fit to the binned RMs with
 		t > rm_fit_start_ms (ms), i.e. dRM/dt as computed by ``frbop rm-evol --fit-start``.
+	show_derot_pa : if True and the RMs are binned, add to the top panel the PA of each RM time bin
+		after derotating that bin by its own RM (``rm_results['pa_corr_deg']``, referenced to
+		lambda = 0, RM uncertainty propagated in ``pa_corr_err_deg``), as used by ``frbop rm-evol``.
+	derot_pa_max_err : if set, derotated-PA points whose uncertainty exceeds this (deg) are drawn
+		faint (open, semi-transparent) and do not set the y-range. Display only: the bins stay in
+		rm_results and in every statistic.
+	derot_pa_hide_masked : leave those points out entirely instead of drawing them faint.
 	"""
 	from frbop.utils.windows import find_peak_regions
 
@@ -278,12 +288,55 @@ def plot_rm_time_series(time_array: np.ndarray,
 					ax_pa.errorbar(times_ms[mask_pa], ea_deg[mask_pa], yerr=ea_sigma_deg[mask_pa],
 								   fmt='none', ecolor=IBM_PALETTE[0], alpha=0.6, capsize=0, zorder=1)
 
+		# Per-bin derotated PA (each RM bin derotated by its own RM, referenced to lambda = 0)
+		if show_derot_pa and 'pa_corr_deg' in rm_results:
+			_pc = np.asarray(rm_results['pa_corr_deg'], float)[peak_mask]
+			_pce = np.asarray(rm_results.get('pa_corr_err_deg', np.full(len(time_array), np.nan)), float)[peak_mask]
+			_tc = time_peak * 1e3
+			_fin = np.isfinite(_pc) & np.isfinite(_tc)
+			_ok = _fin.copy()
+			if derot_pa_max_err is not None:
+				_ok &= np.isfinite(_pce) & (_pce <= derot_pa_max_err)
+				_n_low = int(np.sum(_fin & ~_ok))
+				if _n_low:
+					print(f"  Derotated PA: {_n_low} bin(s) with error > {derot_pa_max_err} deg "
+						  f"{'not plotted' if derot_pa_hide_masked else 'drawn faint'}")
+			_faint = _fin & ~_ok & (not derot_pa_hide_masked)
+			if np.any(_fin):
+				_pc_u = np.full_like(_pc, np.nan)
+				_pc_u[_fin] = np.rad2deg(np.unwrap(np.deg2rad(_pc[_fin]) * 2) / 2)  # 180 deg PA period
+				_xe_all = np.zeros_like(_pc)
+				if (full_time is not None and 'time_bin_start' in rm_results
+						and 'time_bin_end' in rm_results):
+					_bs = np.asarray(rm_results['time_bin_start'])[peak_mask]
+					_be = np.asarray(rm_results['time_bin_end'])[peak_mask]
+					_xe_all = (full_time[np.maximum(_be - 1, 0)] - full_time[_bs]) / 2 * 1e3
+				_kw = dict(fmt='D', color=IBM_PALETTE[2], ecolor=IBM_PALETTE[2], markersize=3.5,
+						   capsize=0, elinewidth=0.8, zorder=3)
+				if np.any(_ok):
+					ax_pa.errorbar(_tc[_ok], _pc_u[_ok], yerr=_pce[_ok], xerr=_xe_all[_ok],
+								   markeredgecolor='white', markeredgewidth=0.6,
+								   label=r'PA$_{\rm derot}$', **_kw)
+				if np.any(_faint):
+					ax_pa.errorbar(_tc[_faint], _pc_u[_faint], yerr=_pce[_faint], xerr=_xe_all[_faint],
+								   markerfacecolor='white', markeredgewidth=0.8, alpha=0.45, **_kw)
+				_ylo, _yhi = ax_pa.get_ylim()
+				if np.any(_ok):
+					_ylo = min(_ylo, np.nanmin(_pc_u[_ok] - np.nan_to_num(_pce[_ok])) - 4)
+					_yhi = max(_yhi, np.nanmax(_pc_u[_ok] + np.nan_to_num(_pce[_ok])) + 4)
+				if np.any(_faint):  # faint points: keep the marker in view, let the error bar run off
+					_ylo = min(_ylo, np.nanmin(_pc_u[_faint]) - 6)
+					_yhi = max(_yhi, np.nanmax(_pc_u[_faint]) + 6)
+				ax_pa.set_ylim(_ylo, _yhi)
+
 		ax_pa.set_ylabel('Angle [deg.]', fontsize=style['label'])
 		if n_peaks > 1:
 			ax_pa.set_title(f'Peak {peak_idx+1}: PA & EA', fontsize=style['title'], fontweight='bold')
 		ax_pa.grid(True, alpha=0.3)
 		if show_legends:
-			ax_pa.legend(loc='upper right', fontsize=style['legend'], borderaxespad=0.9)
+			_derot_shown = show_derot_pa and 'pa_corr_deg' in rm_results
+			ax_pa.legend(loc='lower right' if _derot_shown else 'upper right', fontsize=style['legend'],
+						 borderaxespad=0.9, ncol=3 if _derot_shown else 1)
 		ax_pa.tick_params(axis='both', labelsize=style['tick'], labelbottom=False)
 
 		# ── Row 1: Pulse Profile + RM (MIDDLE panel) ────────────────────────
