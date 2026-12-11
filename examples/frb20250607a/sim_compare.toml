@@ -1,0 +1,38 @@
+# frbop sim-plot compare layout for FRB 20250607A, Figure "fig: sims" (FRB_250607_sim_comparison.pdf).
+# $FRB_OBS: the spectra2.8k data folder; $FRB_SIMS: the folder holding thin/ and screens/ with one
+# perbin.json per microshot seed (noise trials measured with the 12-bin rm-evol pipeline).
+observed = "$FRB_FIGS/work/rm_evol/FRB_250607_rm_evolution.json"   # frbop rm-evol output (see make_figures.sh)
+tail = [-0.2, 3.6]       # window the curves are offset to zero weighted mean over (ms)
+c2_start = -1.43         # plot bins with t > this (ms)
+pub_col = 1
+height_ratio = 0.7
+ylim = [[-45, 45], [-50, 50], [-9, 9]]
+
+[[column]]
+title = "Scenario 1: intrinsic PA variation"
+  [[column.run]]
+  glob = "$FRB_SIMS/thin/paswing60_s*/perbin.json"
+  label = '1a: PA ramp $-60^\circ$ ms$^{-1}$'
+  colour = 0
+  [[column.run]]
+  glob = "$FRB_SIMS/thin/subpa30_s*/perbin.json"
+  label = '1b: sub-pulse PA offset $-30^\circ$'
+  colour = 3
+
+[[column]]
+title = "Scenario 2: delay-dependent RM"
+  [[column.run]]
+  glob = "$FRB_SIMS/thin/drm10_s*/perbin.json"
+  label = '2: $d{\rm RM}/dt_{\rm d}=-1.0$ rad m$^{-2}$ ms$^{-1}$'
+  colour = 2
+
+[[column]]
+title = "Scenario 3: non-exponential kernels"
+  [[column.run]]
+  glob = "$FRB_SIMS/screens/paswing60_thick_s*/perbin.json"
+  label = '3a: thick screen, PA ramp $-60^\circ$ ms$^{-1}$'
+  colour = 4
+  [[column.run]]
+  glob = "$FRB_SIMS/screens/paswing60_uniform_s*/perbin.json"
+  label = '3b: uniform medium, PA ramp $-60^\circ$ ms$^{-1}$'
+  colour = 1

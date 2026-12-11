@@ -46,7 +46,14 @@ frbop rm -i I.npy -q Q.npy -u U.npy --freq freq.npy
 frbop scint FRB_250607_htr_dsI.npy --freq FRB_250607_htr_freq.npy
 frbop scatt FRB_250607_htr_dsI.npy --freq FRB_250607_htr_freq.npy
 frbop sn -x xpol.npy -y ypol.npy -p parameters.txt
+frbop ds-plot -c ds.npy --freq freq.npy --time time.npy --mode lv qu
+frbop sim-plot compare layout.toml -o sims.pdf
 ```
+
+## Paper figures
+
+`examples/frb20250607a/make_figures.sh` rebuilds every figure of the FRB 20250607A paper; its README lists
+which command makes which figure.
 
 ## DM optimisation and SHRINE-II
 
