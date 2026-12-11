@@ -1140,6 +1140,9 @@ def plot_pa_joint_fit(res, fig_width, output, n_example=4, post_line=True):
                     fh.write(f"{k} = {res[k]}\n")
             for fv, s, e in zip(res["freq"], res["slopes_deg_per_ms"], res["slopes_err_deg_per_ms"]):
                 fh.write(f"slope {fv:.1f} MHz = {s:.3f} +/- {e:.3f} deg/ms\n")
+        # Per-sample arrays (subband PAs etc.), e.g. for the observed fits in frbop sim-plot intrinsic
+        np.savez(base + "_pa_joint_fit.npz",
+                 **{k: np.asarray(v) for k, v in res.items() if isinstance(v, (np.ndarray, float, int, np.floating))})
     plt.close(fig)
 
 
